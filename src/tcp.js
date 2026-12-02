@@ -1,4 +1,4 @@
-import { serverIdentity } from '@cocreate/utils';
+import { dotNotationToObject, serverIdentity } from '@cocreate/utils';
 import Net from 'node:net';
 import Config from '@cocreate/config';
 
@@ -8,6 +8,14 @@ const BIND_IP = process.env.BIND_IP || '0.0.0.0';
 const CONNECT_TIMEOUT = 5000;
 const CLIENT_HELLO_TIMEOUT = 5000;
 const CLIENT_HELLO_MAX_BYTES = 64 * 1024;
+const DEFAULT_TCP_CONFIG = {
+    affinity: null,
+    filter: {
+        query: { 'primary.status': 'running' },
+        sort: [{ key: 'uuid', direction: 'asc' }],
+        limit: 0
+    }
+};
 
 /** Read an unsigned 16-bit integer if the requested range is available. */
 function readUInt16(buffer, offset) {
@@ -159,8 +167,8 @@ export async function resolveOrganizationForHost(server, host) {
 }
 
 /** Resolve organization context only for locally accepted affinity connections. */
-export async function inspectOrganizationAffinity(server, socket) {
-    if (server.state?.isProxying || server.tcp?.affinity !== 'organization') return null;
+export async function inspectOrganizationAffinity(server, socket, config = server.tcp) {
+    if (server.state?.isProxying || config?.affinity !== 'organization') return null;
     const host = await readClientHelloServerName(socket);
     if (!host) return null;
     const organization = await resolveOrganizationForHost(server, host);
@@ -168,37 +176,32 @@ export async function inspectOrganizationAffinity(server, socket) {
     return organization;
 }
 
-async function loadPeers(server) {
-    try {
-        const response = await server.db.execute({
-            method: 'db.object.read',
-            array: 'servers',
-            filter: {
-                query: { 'primary.status': 'running' },
-                sort: [{ key: 'uuid', direction: 'asc' }],
-                limit: 0
-            },
-            organization_id: server.organization_id,
-            host: server.host
-        });
-        const hasErrors = Array.isArray(response?.error)
-            ? response.error.length > 0
-            : Boolean(response?.error);
-        const error = Array.isArray(response?.error) ? response.error[0] : response?.error;
-        if (response?.success === false || hasErrors || !Array.isArray(response?.object)) {
-            throw new Error(error || 'Peer server inventory is unavailable.');
-        }
-        server.tcp.peers = response.object
-            .filter(peer => serverIdentity(peer) && serverIdentity(peer) !== server.id && peer.ip)
-            .map(peer => ({ uuid: peer.uuid, server_id: serverIdentity(peer), ip: peer.ip }));
-    } catch (error) {
-        server.tcp.peers = [];
-        console.error('[@cocreate/cluster] Failed to load TCP peers:', error.message);
-    }
+function resolveTcpConfig(server, staticConfig) {
+    const config = dotNotationToObject(structuredClone(staticConfig), { ...DEFAULT_TCP_CONFIG });
+    return Config.query({
+        type: 'tcp',
+        organization_id: server.organization_id,
+        server: server.host,
+        cluster: server.cluster_id,
+        worker: server.workerId
+    }, server.db).then(dynamic => dotNotationToObject(dynamic || {}, config));
 }
 
-function forwardConnection(server, client, port) {
-    const peers = Array.isArray(server.tcp.peers) ? server.tcp.peers : [];
+async function loadPeers(server, filter) {
+    const response = await server.db.execute({
+        method: 'db.object.read',
+        array: 'servers',
+        filter,
+        organization_id: server.organization_id,
+        host: server.host
+    });
+    const peers = response?.object;
+    return peers
+        .filter(peer => serverIdentity(peer) && serverIdentity(peer) !== server.id && peer.ip)
+        .map(peer => ({ uuid: peer.uuid, server_id: serverIdentity(peer), ip: peer.ip }));
+}
+
+function forwardConnection(server, client, port, peers) {
     let index = 0;
     let activeUpstream;
 
@@ -260,17 +263,38 @@ function forwardConnection(server, client, port) {
 
 function createListener(server, application, port) {
     return Net.createServer(socket => {
-        if (server.state?.isProxying) {
-            forwardConnection(server, socket, port);
-            return;
-        }
-        if (port === HTTPS_PORT && server.tcp.affinity === 'organization') {
-            void inspectOrganizationAffinity(server, socket)
-                .catch(error => console.error('[@cocreate/cluster] TCP affinity inspection failed:', error.message))
-                .finally(() => application.emit('connection', socket));
-            return;
-        }
-        application.emit('connection', socket);
+        socket.pause();
+        const onError = () => {};
+        socket.on('error', onError);
+        const isAvailable = () => !socket.destroyed && !socket.readableEnded && !socket.writableEnded;
+        const release = () => socket.off('error', onError);
+
+        void (async () => {
+            try {
+                const config = await resolveTcpConfig(server, server.tcp.config);
+                if (!isAvailable()) return;
+
+                if (server.state?.isProxying) {
+                    const peers = await loadPeers(server, config.filter);
+                    if (!isAvailable()) return;
+                    release();
+                    forwardConnection(server, socket, port, peers);
+                    return;
+                }
+
+                if (port === HTTPS_PORT && config.affinity === 'organization') {
+                    await inspectOrganizationAffinity(server, socket, config);
+                    if (!isAvailable()) return;
+                }
+                release();
+                application.emit('connection', socket);
+            } catch (error) {
+                console.error('[@cocreate/cluster] TCP connection setup failed:', error.message);
+                if (isAvailable()) socket.destroy();
+            } finally {
+                if (!isAvailable()) release();
+            }
+        })();
     });
 }
 
@@ -279,9 +303,10 @@ async function init(server) {
     if (!server) throw new TypeError('TCP.init requires a server instance.');
     if (server.isPrimary) throw new Error('TCP listeners can only be initialized in worker processes.');
 
+    const staticConfig = Config.get('tcp') || {};
     server.tcp = {
-        peers: [], // Active server records are loaded before the TCP listeners start.
-        affinity: Config.get('tcp.affinity') === 'organization' ? 'organization' : null,
+        config: dotNotationToObject(staticConfig, { ...DEFAULT_TCP_CONFIG }),
+        affinity: staticConfig.affinity ?? null,
         organizationBySocket: new WeakMap(),
         http: null,
         https: null,
@@ -294,8 +319,6 @@ async function init(server) {
 
     server.tcp.http = createListener(server, server.http, HTTP_PORT);
     server.tcp.https = createListener(server, server.https, HTTPS_PORT);
-
-    await loadPeers(server);
 
     const reportReadiness = () => {
         const listening = server.tcp.http.listening && server.tcp.https.listening;
