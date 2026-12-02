@@ -17,7 +17,7 @@ import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 import { addAwareness, clearAwareness, getAwareness, removeAwareness } from '@cocreate/utils/awareness';
 import { encodeSegments, decode, decodeSegments } from '@cocreate/coson';
-import { sendSocketSegments, receiveSocketSegment, releaseSocketSegments } from '@cocreate/socket/transport';
+import { sendMeshSegments, receiveMeshSegment, releaseMeshSegments } from './transport.js';
 import { ServerMeshInbound } from './inbound.js';
 import { ServerMeshOutbound } from './outbound.js';
 
@@ -297,7 +297,7 @@ export class ServerMesh extends EventEmitter {
         let message;
         let complete;
         try {
-            complete = receiveSocketSegment(ws, rawData, isBinary);
+            complete = receiveMeshSegment(ws, rawData, isBinary);
             if (!complete) return;
             message = complete.legacy
                 ? decode(complete.legacy, { operators: false })
@@ -306,7 +306,7 @@ export class ServerMesh extends EventEmitter {
             console.error('[@cocreate/server-mesh] Invalid peer message:', err.message);
             return;
         } finally {
-            if (complete) releaseSocketSegments(ws, complete);
+            if (complete) releaseMeshSegments(ws, complete);
         }
 
         if (!message || typeof message !== 'object') return;
@@ -377,7 +377,7 @@ export class ServerMesh extends EventEmitter {
 
         if (String(this.server.id) <= String(remoteServerId)) return;
         this.outboundManager.connectPeer({
-            _id: remoteServerId,
+            server_id: remoteServerId,
             ip: ws.remoteAddress
         }, this.outboundManager.peers.length, organization_id);
     }
@@ -456,7 +456,7 @@ export class ServerMesh extends EventEmitter {
             if (key === undefined) {
                 try {
                     if (socket.readyState === 1) {
-                        void sendSocketSegments(socket, frame).catch(err => {
+                        void sendMeshSegments(socket, frame).catch(err => {
                             console.error('[@cocreate/server-mesh] Anonymous socket send failed:', err.message);
                         });
                     }
@@ -485,7 +485,7 @@ export class ServerMesh extends EventEmitter {
         socket.meshSending = true;
         try {
             while (queue.length && socket.readyState === 1) {
-                await sendSocketSegments(socket, queue[0].frame);
+                await sendMeshSegments(socket, queue[0].frame);
                 queue.shift();
             }
         } catch (err) {
@@ -525,8 +525,8 @@ export class ServerMesh extends EventEmitter {
 
     async persistPeerFailure(report) {
         try {
-            if (!this.server.workflow?.run) throw new Error('Workflow service is unavailable.');
-            const result = await this.server.workflow.run({
+            if (!this.server.workflow?.execute) throw new Error('Workflow service is unavailable.');
+            const result = await this.server.workflow.execute({
                 method: 'workflow.peerUnavailable',
                 organization_id: this.server.organization_id,
                 host: this.server.host,

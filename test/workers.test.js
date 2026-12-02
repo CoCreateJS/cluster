@@ -28,7 +28,7 @@ function setup(t, count = 2) {
             evaluatePrimaryFallback: () => calls.push('fallback'),
             save: async status => calls.push(status), getServerObject: object => object
         },
-        crud: { send: async request => calls.push(request) },
+        db: { execute: async request => calls.push(request) },
         repository: { publish: async () => calls.push('repository') }
     };
     const workers = new Workers(server);
@@ -209,7 +209,7 @@ test('delete during exit persistence also suppresses the pending crash replaceme
     const { workers, server, forks, exit } = setup(t);
     const record = workers.add();
     let release;
-    server.crud.send = () => new Promise(resolve => { release = resolve; });
+    server.db.execute = () => new Promise(resolve => { release = resolve; });
     const leaving = exit(record.process, 1);
     assert.equal(workers.size, 0);
     workers.delete(record.id);

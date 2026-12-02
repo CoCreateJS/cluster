@@ -81,9 +81,18 @@ export function init(server, pendingPromises) {
         if (!includesTarget(payload.server, server.id) ||
             !includesTarget(payload.cluster, server.cluster_id)) return payload;
         if (organizationDelivery(payload)) {
-            if (server.socket && includesTarget(payload.worker, server.workerId)) {
-                return Promise.resolve(server.socket.send({ ...payload })).then(() => payload);
+            if (!includesTarget(payload.worker, server.workerId)) return payload;
+            const local = [];
+            if (server.socket) {
+                local.push(Promise.resolve().then(() => server.socket.send({ ...payload })));
             }
+            const fromPeer = payload.serverId !== server.id ||
+                (payload.workerId ?? null) !== (server.workerId ?? null);
+            const canExecute = execute && (!server.isPrimary || payload.primary !== false);
+            if (canExecute && fromPeer && payload.method && server.emitMatching) {
+                local.push(Promise.resolve().then(() => server.emitMatching(payload.method, { ...payload })));
+            }
+            return Promise.all(local).then(() => payload);
         } else if (execute && payload.method &&
             (!server.isPrimary || payload.primary !== false)) {
             return server.emitAsync(payload.method, payload);

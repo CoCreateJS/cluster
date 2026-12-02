@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
 import { decodeSegments } from '@cocreate/coson';
-import { receiveSocketSegment, releaseSocketSegments } from '@cocreate/socket/transport';
+import { receiveMeshSegment, releaseMeshSegments } from '../src/send/socket/transport.js';
 import { ServerMesh } from '../src/send/socket/index.js';
 import { ServerMeshOutbound } from '../src/send/socket/outbound.js';
 
@@ -29,10 +29,10 @@ function setup(t) {
     class Socket extends EventEmitter {
         constructor() { super(); this.readyState = 0; this.sent = []; sockets.push(this); }
         send(data) {
-            const complete = receiveSocketSegment(this, data, typeof data !== 'string');
+            const complete = receiveMeshSegment(this, data, typeof data !== 'string');
             if (complete) {
                 try { this.sent.push(decodeSegments(complete, { operators: false })); }
-                finally { releaseSocketSegments(this, complete); }
+                finally { releaseMeshSegments(this, complete); }
             }
         }
         open() { this.readyState = 1; this.emit('open'); }
@@ -188,7 +188,7 @@ test('retry exhaustion emits peerUnavailable and directly invokes its workflow w
     const { mesh, sockets, send } = setup(t);
     const events = [], invocations = [];
     mesh.server.emit = (name, report) => events.push({ name, report });
-    mesh.server.workflow = { async run(payload, options) { invocations.push({ payload, options }); return payload; } };
+    mesh.server.workflow = { async execute(payload, options) { invocations.push({ payload, options }); return payload; } };
     send(1);
     exhaust(t, sockets);
     await Promise.resolve();
@@ -211,7 +211,7 @@ test('retry exhaustion emits peerUnavailable and directly invokes its workflow w
 test('intentional close and shutdown never emit unavailability or invoke a failure workflow', async t => {
     const { mesh, sockets, send } = setup(t);
     mesh.server.emit = () => assert.fail('Intentional closure is not a failure');
-    mesh.server.workflow = { run() { assert.fail('Intentional closure is not a failure'); } };
+    mesh.server.workflow = { execute() { assert.fail('Intentional closure is not a failure'); } };
     send(1);
     sockets[0].close(1000);
     t.mock.timers.tick(100000);
@@ -221,7 +221,7 @@ test('intentional close and shutdown never emit unavailability or invoke a failu
 
 test('workflow persistence failures retain the snapshot until a successful retry', async t => {
     const { mesh, sockets, send } = setup(t);
-    mesh.server.workflow = { async run() { return { error: ['Storage offline'] }; } };
+    mesh.server.workflow = { async execute() { return { error: ['Storage offline'] }; } };
     send(1);
     exhaust(t, sockets);
     await Promise.resolve();
@@ -229,7 +229,7 @@ test('workflow persistence failures retain the snapshot until a successful retry
     assert.equal(mesh.pendingPeerFailures.size, 1);
     const report = [...mesh.pendingPeerFailures.values()][0];
     assert.equal(report.queuedMessages[0].value, 1);
-    mesh.server.workflow.run = async payload => payload;
+    mesh.server.workflow.execute = async payload => payload;
     assert.equal(await mesh.persistPeerFailure(report), true);
     assert.equal(mesh.pendingPeerFailures.size, 0);
 });
@@ -238,7 +238,7 @@ test('event listener failure does not prevent the workflow from saving the failu
     const { mesh, sockets, send } = setup(t);
     mesh.server.emit = () => { throw new Error('Broken observer'); };
     let called = false;
-    mesh.server.workflow = { async run(payload) { called = true; return payload; } };
+    mesh.server.workflow = { async execute(payload) { called = true; return payload; } };
     send(1);
     exhaust(t, sockets);
     await Promise.resolve();

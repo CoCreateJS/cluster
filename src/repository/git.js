@@ -1,3 +1,4 @@
+import { documentSelector } from '@cocreate/utils';
 import { createHash, createPrivateKey, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -28,10 +29,11 @@ export async function authenticatedRepositoryEnvironment(server, settings, remot
     if (!ssh) throw new Error('Repository API credentials require a GitHub SSH repository URL.');
     let response;
     try {
-        response = await server.crud.send({
+        response = await server.db.execute({
             method: 'object.read', array: 'apis', organization_id: server.organization_id, host: server.host,
             filter: {
-                query: { [/^[a-fA-F0-9]{24}$/.test(settings.api) ? '_id' : 'name']: settings.api, enabled: true },
+                query: { ...(/^(?:[a-f\d]{24}|[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i.test(settings.api)
+                    ? documentSelector(settings.api) : { name: settings.api }), enabled: true },
                 key: { authentication: 1, privateKey: 1, knownHosts: 1, repository_url: 1 }, limit: 1
             }
         });

@@ -77,11 +77,11 @@ test('peeks at SNI and restores all consumed bytes for the TLS server', async ()
     socket.destroy();
 });
 
-test('resolves the hostname through CRUD and returns organization identity', async () => {
+test('resolves the hostname through DB and returns organization identity', async () => {
     const calls = [];
-    const server = { crud: { getOrganization: async query => {
+    const server = { db: { getOrganization: async query => {
         calls.push(query);
-        return { object: [{ _id: 'org-1' }] };
+        return { object: [{ uuid: 'org-1' }] };
     } } };
 
     assert.deepEqual(await resolveOrganizationForHost(server, 'tenant.example.test'), {
@@ -90,10 +90,10 @@ test('resolves the hostname through CRUD and returns organization identity', asy
     assert.deepEqual(calls, [{ host: 'tenant.example.test' }]);
 });
 
-test('returns no organization when hostname or CRUD lookup is unavailable', async () => {
+test('returns no organization when hostname or DB lookup is unavailable', async () => {
     assert.equal(await resolveOrganizationForHost({}, 'tenant.example.test'), null);
-    assert.equal(await resolveOrganizationForHost({ crud: { getOrganization: async () => ({ _id: 'org-1' }) } }, ''), null);
-    assert.equal(await resolveOrganizationForHost({ crud: { getOrganization: async () => ({}) } }, 'unknown.example.test'), null);
+    assert.equal(await resolveOrganizationForHost({ db: { getOrganization: async () => ({ uuid: 'org-1' }) } }, ''), null);
+    assert.equal(await resolveOrganizationForHost({ db: { getOrganization: async () => ({}) } }, 'unknown.example.test'), null);
 });
 
 test('leaves organization lookup to the accepting node when affinity is enabled', async () => {
@@ -102,7 +102,7 @@ test('leaves organization lookup to the accepting node when affinity is enabled'
     const server = {
         state: { isProxying: false },
         tcp: { affinity: 'organization', organizationBySocket: new WeakMap() },
-        crud: { getOrganization: async () => ({ _id: 'org-1' }) }
+        db: { getOrganization: async () => ({ uuid: 'org-1' }) }
     };
     const pending = inspectOrganizationAffinity(server, socket);
     socket.write(hello);
@@ -122,7 +122,7 @@ test('peer-forwarding nodes bypass SNI inspection and organization lookup', asyn
     const server = {
         state: { isProxying: true },
         tcp: { affinity: 'organization', organizationBySocket: new WeakMap() },
-        crud: { getOrganization: async () => { lookups++; return { _id: 'org-1' }; } }
+        db: { getOrganization: async () => { lookups++; return { uuid: 'org-1' }; } }
     };
 
     assert.equal(await inspectOrganizationAffinity(server, socket), null);
@@ -138,7 +138,7 @@ test('affinity-disabled nodes bypass SNI inspection and organization lookup', as
     const server = {
         state: { isProxying: false },
         tcp: { affinity: null, organizationBySocket: new WeakMap() },
-        crud: { getOrganization: async () => { lookups++; return { _id: 'org-1' }; } }
+        db: { getOrganization: async () => { lookups++; return { uuid: 'org-1' }; } }
     };
 
     assert.equal(await inspectOrganizationAffinity(server, socket), null);
@@ -163,9 +163,9 @@ test('peeks SNI, resolves organization, and forwards the original TLS stream', a
     const server = {
         state: { isProxying: false },
         tcp: { affinity: 'organization', organizationBySocket },
-        crud: { getOrganization: async query => {
+        db: { getOrganization: async query => {
             lookups.push(query);
-            return { _id: 'org-1' };
+            return { uuid: 'org-1' };
         } }
     };
     let organizationAtForward;

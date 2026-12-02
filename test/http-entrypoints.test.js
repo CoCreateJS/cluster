@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { once } from 'node:events';
 import Authorize from '../../authorize/src/index.js';
 import { init as initApi } from '../../api/src/server.js';
-import { init as initWorkflows } from '../../workflows/src/server.js';
+import { init as initWorkflows } from '../../workflow/src/server.js';
 import { init as initManager } from '../src/manager.js';
 
 async function initializeHttp(server) {
@@ -34,12 +34,12 @@ async function request(kind, input = {}, options = {}) {
         end(value) { body = JSON.parse(value); }
     };
     const server = {
-        crud: {
+        db: {
             getOrganization: async query => {
                 assert.deepEqual(query, { host: 'platform.test' });
-                return { _id: 'platform' };
+                return { uuid: 'platform' };
             },
-            send: async envelope => {
+            execute: async envelope => {
                 calls.push(['crud', envelope]);
                 return { object: [envelope.object] };
             }
@@ -49,7 +49,7 @@ async function request(kind, input = {}, options = {}) {
             return options.authorize ? options.authorize(envelope) : false;
         } },
         api: { send: async envelope => { calls.push(['api', envelope]); return { data: 'created' }; } },
-        workflow: { run: async envelope => { calls.push(['workflow', envelope]); return { scale: [{ accepted: true }] }; } }
+        workflow: { execute: async envelope => { calls.push(['workflow', envelope]); return { scale: [{ accepted: true }] }; } }
     };
     if (options.noAuthorizer) delete server.authorize;
     await initializeHttp(server);
@@ -131,12 +131,11 @@ test('an API key can be supplied in the existing JSON envelope', async () => {
 });
 
 test('existing authorization rules grant only the configured workflow method', async t => {
-    const { crudServer } = await import('@cocreate/crud');
-    const { default: authorize } = await import('@cocreate/authorize');
-    t.mock.method(crudServer, 'send', async query => {
+    const authorize = Authorize.init({ db: { async execute(query) {
         assert.equal(query.array, 'keys');
         return { object: [{ key: 'cluster-key', methods: { 'workflow.scale': true } }] };
-    });
+    } } });
+    t.after(() => Authorize.init({}));
     const options = { authorize: envelope => authorize.check(envelope) };
     assert.equal((await request('workflow', { scale: [{}] }, options)).status, 200);
     const denied = await request('api', api, options);
@@ -145,23 +144,25 @@ test('existing authorization rules grant only the configured workflow method', a
 });
 
 test('real HTTP requests fail without grants and succeed with the configured API key', async t => {
-    const { crudServer } = await import('@cocreate/crud');
-    const { default: authorize } = await import('@cocreate/authorize');
     // In-memory authorization records only; no writes to a running CoCreate database.
     const defaultKey = { default: true, 'methods.signIn': true, 'methods.signUp': true };
     const clusterKey = { key: 'http-test-cluster-key', methods: { post: true, 'workflow.scale': true } };
-    t.mock.method(crudServer, 'send', async query => {
-        assert.equal(query.array, 'keys');
-        const suppliedKey = query.filter.query.$or.find(item => item.key)?.key;
-        return { object: [defaultKey, ...(suppliedKey === clusterKey.key ? [clusterKey] : [])] };
-    });
+    const db = {
+        getOrganization: async () => ({ uuid: 'http-test-platform' }),
+        async execute(query) {
+            assert.equal(query.array, 'keys');
+            const suppliedKey = query.filter.query.$or.find(item => item.key)?.key;
+            return { object: [defaultKey, ...(suppliedKey === clusterKey.key ? [clusterKey] : [])] };
+        }
+    };
     const executed = [];
     const server = {
-        crud: { getOrganization: async () => ({ _id: 'http-test-platform' }), send: () => assert.fail('Execution is stubbed') },
-        authorize,
+        db,
+        authorize: Authorize.init({ db }),
         api: { send: async envelope => { executed.push(envelope); return { data: { success: true } }; } },
-        workflow: { run: async envelope => { executed.push(envelope); return { scale: [{ success: true }] }; } }
+        workflow: { execute: async envelope => { executed.push(envelope); return { scale: [{ success: true }] }; } }
     };
+    t.after(() => Authorize.init({}));
     await initializeHttp(server);
     const http = createServer((req, res) => dispatchHttp(server, req.url === '/api' ? 'api' : 'workflow', req, res));
     t.after(() => new Promise(resolve => { http.close(resolve); http.closeAllConnections(); }));
@@ -255,9 +256,8 @@ test('API HTTP entrance executes the real API pipeline with sanitized input', as
             assert.equal(envelope.apikey, 'transport-key');
             return { authorized: { ...envelope, data: { allowed: true } } };
         } },
-        crud: {
-            getOrganization: async () => ({ _id: 'platform' }),
-            send: async request => {
+        db: { getOrganization: async () => ({ uuid: 'platform' }),
+            execute: async request => {
                 order.push(request.array);
                 assert.equal(request.organization_id, 'platform');
                 return { object: request.array === 'apis'
@@ -282,9 +282,8 @@ test('workflow HTTP entrance executes the real workflow AST after authorizing', 
             assert.equal(envelope.apikey, 'transport-key');
             return { authorized: { ...envelope, scale: [{ allowed: true }] } };
         } },
-        crud: {
-            getOrganization: async () => ({ _id: 'platform' }),
-            send: async request => {
+        db: { getOrganization: async () => ({ uuid: 'platform' }),
+            execute: async request => {
                 order.push('workflow');
                 assert.equal(request.organization_id, 'platform');
                 assert.deepEqual(request.filter.query, { name: 'scale' });

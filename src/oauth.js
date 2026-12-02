@@ -143,7 +143,7 @@ export function init(server) {
     if (!server?.routes || typeof server.routes.set !== 'function') {
         throw new TypeError('CoCreate OAuth requires the server route registry.');
     }
-    if (!server.workflow || typeof server.workflow.run !== 'function') {
+    if (!server.workflow || typeof server.workflow.execute !== 'function') {
         throw new TypeError('CoCreate OAuth requires the server workflow service.');
     }
 
@@ -221,12 +221,12 @@ export function init(server) {
         if (!bearer) return null;
 
         const host = new URL(`https://${req.headers.host || ''}`).hostname;
-        const organization = await server.crud.getOrganization({ host });
-        if (!organization?._id || organization.error) return null;
-        const result = await server.crud.send({
+        const organization = await server.db.getOrganization({ host });
+        if (!organization?.uuid || organization.error) return null;
+        const result = await server.db.execute({
             method: 'object.read',
             array: TOKEN_ARRAY,
-            organization_id: organization._id,
+            organization_id: organization.uuid,
             host,
             filter: { query: { type: 'token', token_hash: hash(bearer) }, limit: 1 }
         });
@@ -242,7 +242,7 @@ export function init(server) {
             requestedScopes.some(value => !token.scope?.includes(value))) return null;
 
         return {
-            organization_id: organization._id,
+            organization_id: organization.uuid,
             host,
             user_id: token.user_id,
             oauth: true,
@@ -253,8 +253,8 @@ export function init(server) {
     const workflowHandler = name => async (req, res) => {
         try {
             const host = new URL(`https://${req.headers.host}`).hostname;
-            const organization = await server.crud.getOrganization({ host });
-            if (!organization?._id || organization.error) {
+            const organization = await server.db.getOrganization({ host });
+            if (!organization?.uuid || organization.error) {
                 return sendJson(res, 404, { error: 'Organization not found for this host.' });
             }
 
@@ -264,7 +264,7 @@ export function init(server) {
                 const sessionToken = cookieToken(req);
                 if (sessionToken && server.authenticate?.decodeToken) {
                     const session = await server.authenticate.decodeToken(
-                        sessionToken, organization._id, undefined, host
+                        sessionToken, organization.uuid, undefined, host
                     );
                     if (session?.expires > Date.now()) user_id = session.user_id;
                 }
@@ -272,11 +272,11 @@ export function init(server) {
             const payload = {
                 method: `workflow.oauth.${name}`,
                 [`oauth.${name}`]: { request },
-                organization_id: organization._id,
+                organization_id: organization.uuid,
                 host,
                 ...(user_id && { user_id, key_id: user_id })
             };
-            const result = await server.workflow.run(payload);
+            const result = await server.workflow.execute(payload);
             if (result?.error?.length || result?.success === false) {
                 return sendJson(res, 400, { error: 'invalid_request', error_description: result.error });
             }

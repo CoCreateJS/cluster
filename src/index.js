@@ -17,19 +17,15 @@
  ********************************************************************************/
 
 import { EventEmitter } from 'node:events';
-
 import { SocketMesh as ServerMesh, IPC } from './send/index.js';
 import Config from '@cocreate/config';
-
-import { ObjectId, getClientInfo } from '@cocreate/utils';
-
+import { uuid, getClientInfo, serverQuery } from '@cocreate/utils';
 import getDeployment from './getDeployment.js';
 import Manager from './manager.js';
 import Fetch from './fetch.js';
 import http from './http.js';
 import TCP from './tcp.js';
 import State, { loadStateConfig } from './state.js';
-import Log from '@cocreate/log';
 import ApiKey from './apikey.js';
 import OAuth from './oauth.js';
 import Repository from './repository/index.js';
@@ -45,6 +41,7 @@ export { Workers as ClusterManager } from './workers.js';
  */
 export class CoCreateServer {
     #emitter = new EventEmitter();
+    #expressions = new EventEmitter();
 
     constructor() {
         this.id = process.env.SERVER_ID || null;
@@ -69,13 +66,42 @@ export class CoCreateServer {
     /** Public Event API delegates (keeps prototype clean from standard EventEmitter bloat)  * @private
  * @environment server
  */
-    on(event, listener) { this.#emitter.on(event, listener); return this; }
-    once(event, listener) { this.#emitter.once(event, listener); return this; }
-    off(event, listener) { this.#emitter.off(event, listener); return this; }
-    emit(event, ...args) { return this.#emitter.emit(event, ...args); }
+    #eventEmitter(event) {
+        return typeof event === 'string' && event.includes('$') ? this.#expressions : this.#emitter;
+    }
+
+    on(event, listener) { this.#eventEmitter(event).on(event, listener); return this; }
+    once(event, listener) { this.#eventEmitter(event).once(event, listener); return this; }
+    off(event, listener) { this.#eventEmitter(event).off(event, listener); return this; }
+    emit(event, ...args) { return this.#eventEmitter(event).emit(event, ...args); }
+
+    async emitMatching(event, payload) {
+        const expressions = this.#expressions.eventNames();
+        if (typeof event !== 'string' || !expressions.length) return [];
+        return (await Promise.all(expressions.map(async expression => {
+            // Evaluate invokes operators with its own context. Bind native string methods to the name.
+            const node = new Proxy(Object(event), {
+                get(target, key) {
+                    const value = target[key];
+                    return typeof value === 'function' ? value.bind(event) : value;
+                }
+            });
+            const match = typeof this.evaluate === 'function'
+                ? await this.evaluate({ executeAST: expression, node })
+                : expression;
+            if (match !== true && match !== event) return [];
+            return Promise.all(this.#expressions.rawListeners(expression)
+                .map(listener => listener.call(this.#expressions, payload)));
+        }))).flat();
+    }
+
     async emitAsync(event, payload) {
-        const replies = await Promise.all(this.#emitter.rawListeners(event)
-            .map(listener => listener.call(this.#emitter, payload)));
+        const [exact, matched] = await Promise.all([
+            Promise.all(this.#emitter.rawListeners(event)
+                .map(listener => listener.call(this.#emitter, payload))),
+            this.emitMatching(event, payload)
+        ]);
+        const replies = [...exact, ...matched];
         return replies.find(reply => reply?.uuid === payload.uuid) || payload;
     }
 
@@ -108,7 +134,6 @@ export class CoCreateServer {
 
         this.isInitialized = true;
 
-        this.log = await Log.init(this);
         this.state = await State.init(this);
 
         const config = await Config.prompt({
@@ -117,14 +142,14 @@ export class CoCreateServer {
             'server_id': ''
         });
 
-        this.organization_id = config.organization_id || null;
+        this.organization_id = this.uuid || config.organization_id || null;
         this.host = config.host || null;
 
         if (this.isPrimary) {
             if (config.server_id) {
                 this.id = config.server_id;
             } else {
-                this.id = process.env.SERVER_ID || ObjectId().toString();
+                this.id = process.env.SERVER_ID || uuid();
                 await Config.prompt({ server_id: { value: this.id } });
                 console.log(`[@cocreate/cluster] [PRIMARY] Generated & persisted new Server ID: ${this.id}`);
             }
@@ -132,6 +157,24 @@ export class CoCreateServer {
         } else {
             this.id = process.env.SERVER_ID;
         }
+
+        let persistedServer;
+        if (this.isPrimary) {
+            const response = await this.db.execute({
+                method: 'object.read', array: 'servers',
+                filter: { query: serverQuery(this.id), limit: 1 },
+                organization_id: this.organization_id, host: this.host
+            });
+            if (!response || response.success === false ||
+                (Array.isArray(response.error) ? response.error.length : response.error) ||
+                !Array.isArray(response.object)) {
+                throw new Error('Unable to read the saved server deployment.');
+            }
+            persistedServer = response.object[0];
+        }
+        this.documentUuid = this.isPrimary
+            ? persistedServer?.uuid ?? this.id
+            : process.env.SERVER_DOCUMENT_UUID || this.id;
 
         // Configure the local worker collection
         this.workers.configureWorkers(Config.get('workers'));
@@ -146,17 +189,6 @@ export class CoCreateServer {
 
         if (this.isPrimary) {
             console.log(`[@cocreate/cluster] [PRIMARY] Orchestrator running with PID: ${process.pid} (Server ID: ${this.id})`);
-            const response = await this.crud.send({
-                method: 'object.read', array: 'servers',
-                filter: { query: { _id: this.id }, limit: 1 },
-                organization_id: this.organization_id, host: this.host
-            });
-            if (!response || response.success === false ||
-                (Array.isArray(response.error) ? response.error.length : response.error) ||
-                !Array.isArray(response.object)) {
-                throw new Error('Unable to read the saved server deployment.');
-            }
-            const persistedServer = response.object[0];
             const location = await getClientInfo();
             this.ip = location.ip;
             this.deployment = await getDeployment(this.id, {
@@ -167,11 +199,11 @@ export class CoCreateServer {
             await this.cluster.init(this);
 
             // Reset logs array for a fresh logging session on primary startup
-            await this.crud.send(this.state.getServerObject({ logs: [] }));
+            await this.db.execute(this.state.getServerObject({ logs: [] }));
 
             // Replace the persisted worker profile before the new workers start.
             const initialWorkerStates = this.workers.initialState(persistedServer);
-            const workerResponse = await this.crud.send(this.state.getServerObject(initialWorkerStates));
+            const workerResponse = await this.db.execute(this.state.getServerObject(initialWorkerStates));
             if (workerResponse?.error?.length || (workerResponse?.error && !Array.isArray(workerResponse.error)))
                 console.warn('[@cocreate/cluster] Could not update the worker profile:', workerResponse.error);
             await this.state.save('running');

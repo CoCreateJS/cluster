@@ -5,7 +5,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync, execSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { clearSocketSegments } from '@cocreate/socket/transport';
+import { clearMeshSegments } from './transport.js';
 
 function closePort(port) {
     if (process.platform === 'win32') {
@@ -195,7 +195,7 @@ export class ServerMeshInbound {
             });
 
             ws.on('close', code => {
-                clearSocketSegments(ws);
+                clearMeshSegments(ws);
                 if (this.mesh.activeConnections.get(connectionKey) !== ws) return;
                 this.mesh.peerDisconnected(ws);
                 console.log(`[@cocreate/server-mesh/inbound] Inbound peer connection ${identifier} dropped.`);

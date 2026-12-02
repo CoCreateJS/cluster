@@ -1,3 +1,4 @@
+import { serverIdentity } from '@cocreate/utils';
 /********************************************************************************
  * Copyright (C) 2023 CoCreate and Contributors.
  *
@@ -14,7 +15,7 @@
  ********************************************************************************/
 
 import { WebSocket } from 'ws';
-import { clearSocketSegments } from '@cocreate/socket/transport';
+import { clearMeshSegments } from './transport.js';
 
 /**
  * ServerMeshOutbound manages outbound peer discovery, connection establishment,
@@ -78,7 +79,7 @@ export class ServerMeshOutbound {
      * The peer results are emitted for interested server components.
      */
     async getServers(organization_id = this.server?.organization_id) {
-        if (!this.server?.crud || !organization_id) return;
+        if (!this.server?.db || !organization_id) return;
         const ownOrganization = organization_id === this.server.organization_id;
 
         const readPayload = {
@@ -86,10 +87,9 @@ export class ServerMeshOutbound {
             array: 'servers',
             filter: {
                 query: {
-                    _id: { $lt: this.server.id }, 'primary.status': 'running',
+                    'primary.status': 'running',
                     ...(!ownOrganization && { tenant_organization_id: organization_id })
                 },
-                sort: { _id: 1 },
                 limit: 0
             },
             organization_id: this.server.organization_id,
@@ -97,13 +97,15 @@ export class ServerMeshOutbound {
         };
 
         try {
-            const readResult = await this.server.crud.send(readPayload);
+            const readResult = await this.server.db.execute(readPayload);
             if (!readResult || readResult.success === false ||
                 (Array.isArray(readResult.error) ? readResult.error.length : readResult.error) ||
                 !(Array.isArray(readResult) || Array.isArray(readResult.object) || Array.isArray(readResult.data))) {
                 throw new Error('Peer server inventory is unavailable.');
             }
-            const peers = this.normalizePeersList(readResult);
+            const peers = this.normalizePeersList(readResult)
+                .filter(peer => serverIdentity(peer) && serverIdentity(peer) < this.server.id)
+                .sort((a, b) => serverIdentity(a).localeCompare(serverIdentity(b)));
             if (ownOrganization) this.peers = peers;
             this.server.emit?.('organizationPeers', { organization_id, peers });
             for (const targetPeer of peers) {
@@ -122,7 +124,7 @@ export class ServerMeshOutbound {
      */
     connectPeer(targetPeer, totalPeers = 1, organization_id) {
         const targetIp = typeof targetPeer === 'string' ? targetPeer : targetPeer?.ip;
-        const targetId = typeof targetPeer === 'object' ? targetPeer._id : targetIp;
+        const targetId = typeof targetPeer === 'object' ? serverIdentity(targetPeer) : targetIp;
         const connectionKey = `${organization_id || 'control'}:${targetId || targetIp}`;
 
         if (!targetIp || targetIp === this.server.ip || this.mesh.activeConnections.has(connectionKey)) return;
@@ -193,7 +195,7 @@ export class ServerMeshOutbound {
             });
 
             clientSocket.on('close', (code) => {
-                clearSocketSegments(clientSocket);
+                clearMeshSegments(clientSocket);
                 if (this.mesh.activeConnections.get(connectionKey) !== clientSocket) return;
                 this.mesh.peerDisconnected(clientSocket);
                 if (this.mesh.isClosed || clientSocket.intentionalClose || code === 1000 ||

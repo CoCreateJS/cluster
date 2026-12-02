@@ -123,8 +123,8 @@ export class Workers extends Map {
             this.server.state.evaluatePrimaryFallback();
         }
 
-        if (deadWorkerId && this.server.crud) {
-            await this.server.crud.send(this.server.state.getServerObject({
+        if (deadWorkerId && this.server.db) {
+            await this.server.db.execute(this.server.state.getServerObject({
                 totalWorkers: this.size,
                 [`worker${deadWorkerId}`]: {
                     pid: null,
@@ -236,6 +236,7 @@ export class Workers extends Map {
             ...options,
             WORKER_ID: String(workerId),
             SERVER_ID: String(this.server.id || ''),
+            SERVER_DOCUMENT_UUID: String(this.server.documentUuid || this.server.id || ''),
             SERVER_IP: String(this.server.ip || '127.0.0.1'),
             SERVER_DEPLOYMENT: JSON.stringify(this.server.deployment || {}),
         });

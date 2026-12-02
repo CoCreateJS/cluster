@@ -102,7 +102,7 @@ async function handleRequest(server, req, res) {
 
         if (['PUT', 'PATCH', 'DELETE'].includes(req.method)) {
             return sendJson(res, 405, {
-                error: 'Use POST with a CoCreate payload object containing a method, such as object.read. GET and HEAD requests are handled as files.'
+                error: 'Use POST with a CoCreate payload object containing a method, such as db.object.read. GET and HEAD requests are handled as files.'
             }, { Allow: 'GET, HEAD, POST' });
         }
 
@@ -143,8 +143,8 @@ async function handleTransport(server, req, res) {
 
     try {
         const host = new URL(`https://${req.headers.host}`).hostname;
-        const organization = await server.crud.getOrganization({ host });
-        if (!organization?._id || organization.error) {
+        const organization = await server.db.getOrganization({ host });
+        if (!organization?.uuid || organization.error) {
             return sendJson(res, 404, { error: 'Organization not found for this host.' });
         }
 
@@ -153,7 +153,7 @@ async function handleTransport(server, req, res) {
         let user_id;
         if (token && server.authenticate) {
             try {
-                const session = await server.authenticate.decodeToken(token, organization._id, undefined, host);
+                const session = await server.authenticate.decodeToken(token, organization.uuid, undefined, host);
                 if (session?.user_id && session.expires > Date.now()) user_id = session.user_id;
             } catch { /* Invalid sessions remain anonymous. */ }
         }
@@ -169,7 +169,7 @@ async function handleTransport(server, req, res) {
 
         const authorizationPayload = {
             ...payload,
-            organization_id: organization._id,
+            organization_id: organization.uuid,
             host
         };
         delete authorizationPayload.apikey;
@@ -229,11 +229,11 @@ async function dispatchPayload(server, payload) {
     const moduleName = payload.method.split('.')[0];
 
     if (payload.api) return { result: await server.api.send(payload), emitted: false };
-    if (['storage', 'database', 'array', 'index', 'object'].includes(moduleName)) {
-        return { result: await server.crud.send(payload), emitted: false };
+    if (moduleName === 'db') {
+        return { result: await server.db.execute(payload), emitted: false };
     }
     if (moduleName === 'workflow') {
-        return { result: await server.workflow.run(payload), emitted: false };
+        return { result: await server.workflow.execute(payload), emitted: false };
     }
 
     if (!server.emit(payload.method, payload)) {

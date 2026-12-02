@@ -23,7 +23,7 @@ async function setup(t) {
         closeEdgeListeners: () => order.push('cordon'),
         socket: { destroyAll: () => order.push('drain') },
         send: () => {},
-        crud: { send: async request => { if (request.method === 'object.read') return { object: [] }; order.push('save'); return { object: [request.object] }; } },
+        db: { execute: async request => { if (request.method === 'object.read') return { object: [] }; order.push('save'); return { object: [request.object] }; } },
         repository: { stop: () => { throw new Error('workers must not checkpoint repositories'); } },
         shutdownHandlers: new Set()
     };
@@ -53,7 +53,7 @@ for (const status of ['failed', 'terminating']) {
     test(`worker exits without saving over primary ${status}`, async t => {
         const { server, order, shutdownWorker } = await setup(t);
         const methods = [];
-        server.crud.send = async request => {
+        server.db.execute = async request => {
             methods.push(request.method);
             return { object: [{ primary: { status } }] };
         };

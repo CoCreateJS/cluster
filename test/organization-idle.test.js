@@ -32,12 +32,12 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
     const server = Object.assign(new EventEmitter(), {
         id: 'node', organization_id: 'tenant', host: 'tenant.test', cluster_id: 'cluster',
         isPrimary: true, isWorker: true, workers: new Map(),
-        workflow: { run: async request => { calls.push(['terminate', request]); return { success: true }; } },
+        workflow: { execute: async request => { calls.push(['terminate', request]); return { success: true }; } },
         state: {
             drain: async value => calls.push(['drain', value]),
             shutdown: payload => calls.push(['shutdown', payload])
         },
-        crud: { send: async request => {
+        db: { execute: async request => {
             if (request.method === 'object.update') {
                 record.primary.status = request.object['primary.status'];
                 calls.push(['status', record.primary.status]);

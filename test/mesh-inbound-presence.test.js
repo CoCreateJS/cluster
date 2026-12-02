@@ -47,7 +47,7 @@ test('inbound intentional closure immediately removes peer-only organization pre
     const { mesh, connect, disconnect } = await setup(t);
     const { client, socket } = await connect();
     mesh.server.emit = () => assert.fail('Intentional closure must not emit peerUnavailable');
-    mesh.server.workflow = { run() { assert.fail('Intentional closure must not report a failure'); } };
+    mesh.server.workflow = { execute() { assert.fail('Intentional closure must not report a failure'); } };
     await disconnect(client, socket, true);
     assert.equal(mesh.organizations.has('tenant'), false);
     assert.equal(mesh.activeConnections.size, 0);
@@ -58,7 +58,7 @@ test('inbound unexpected closure waits for recovery and finalizes after its boun
     const { mesh, inbound, connect, disconnect } = await setup(t);
     const events = [], calls = [];
     mesh.server.emit = (name, report) => events.push({ name, report });
-    mesh.server.workflow = { async run(payload) { calls.push(payload); return payload; } };
+    mesh.server.workflow = { async execute(payload) { calls.push(payload); return payload; } };
     const { client, socket } = await connect();
     await disconnect(client, socket);
     mesh.send({ method: 'example', server: 'peer', organization_id: 'tenant' });

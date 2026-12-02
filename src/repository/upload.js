@@ -1,3 +1,4 @@
+import { documentSelector } from '@cocreate/utils';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -23,9 +24,9 @@ async function upload(workspace, { signal, timeoutMs }) {
 export async function publishRepository(server, entry, { signal, runUpload = upload } = {}) {
     if (entry.enabled === false || entry.initialUpload?.enabled !== true || entry.initialUpload.completed === true || !entry.checkout?.workspace) return { skipped: true };
     const scope = { organization_id: server.organization_id, host: server.host };
-    const send = request => server.crud.send({ ...request, ...scope });
+    const send = request => server.db.execute({ ...request, ...scope });
     const readEntry = async () => {
-        const response = await send({ method: 'object.read', array: 'clusters', filter: { query: { _id: server.cluster_id }, key: { repositories: 1 }, limit: 1 } });
+        const response = await send({ method: 'object.read', array: 'clusters', filter: { query: { uuid: server.cluster_id }, key: { repositories: 1 }, limit: 1 } });
         if (failed(response) || !Array.isArray(response.object?.[0]?.repositories)) throw new Error('Unable to read initial repository publication state.');
         const entries = response.object[0].repositories;
         const index = entries.findIndex(item => item.url === entry.url);
@@ -49,7 +50,7 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
         throw new Error('Unable to reserve initial repository publication.');
     }
     const release = async () => {
-        const result = await send({ method: 'object.delete', array: 'repository_upload_reservations', object: [{ _id: id }] });
+        const result = await send({ method: 'object.delete', array: 'repository_upload_reservations', object: [{ uuid: claim.object[0].uuid }] });
         if (failed(result)) throw new Error('Unable to release initial repository publication reservation.');
     };
     let uploaded = false;
@@ -65,7 +66,7 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
         uploaded = true;
         const { index } = await readEntry();
         const patch = {
-            _id: server.cluster_id,
+            ...documentSelector(server.cluster_id),
             [`repositories.${index}.initialUpload.completed`]: true,
             [`repositories.${index}.initialUpload.completedAt`]: new Date().toISOString()
         };
@@ -74,7 +75,7 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
         if (failed(saved) || !saved.object?.length) throw new Error('Initial upload completed but its completion state was not persisted.');
         Object.assign(entry.initialUpload, { completed: true, completedAt: patch[`repositories.${index}.initialUpload.completedAt`] });
         if (server.manager?.organization_id) {
-            try { await server.manager.send({ ...request, ...scope }, { timeoutMs: 3000 }); }
+            try { await server.manager.send({ ...request, ...scope, method: 'db.object.update' }, { timeoutMs: 3000 }); }
             catch { console.error('[@cocreate/cluster] Unable to mirror initial upload completion to the manager.'); }
         }
         await release();

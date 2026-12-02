@@ -20,7 +20,7 @@ export async function init(server) {
 
     let response;
     try {
-        response = await server.crud.send({
+        response = await server.db.execute({
             method: 'object.read',
             organization_id: server.organization_id,
             host: server.host,
@@ -28,7 +28,7 @@ export async function init(server) {
             filter: {
                 query: { type: 'key', admin: { $in: [true, 'true', 1, '1'] } },
                 key: { key: 1 },
-                sort: { _id: 1 },
+                sort: [{ key: 'uuid', direction: 'asc' }],
                 limit: 1
             }
         });

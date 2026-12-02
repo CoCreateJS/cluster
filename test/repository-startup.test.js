@@ -58,14 +58,14 @@ test('startup switches a clean checkout to the configured branch without pulling
 test('startup uses only the cluster entry and never falls back to organization metadata', async t => {
     const options = await setup(t);
     delete options.config.url;
-    options.server.crud = { send() { assert.fail('Repository initialization must not read organization.git'); } };
+    options.server.db = { execute() { assert.fail('Repository initialization must not read organization.git'); } };
     assert.equal((await initializeRepository(options)).reason, 'not-configured');
 });
 
 test('startup skips disabled or unconfigured repositories', async () => {
     assert.equal((await initializeRepository({ server: {}, config: { enabled: false } })).reason, 'disabled');
     assert.equal((await initializeRepository({ server: {}, config: { onStartup: false } })).reason, 'disabled');
-    assert.equal((await initializeRepository({ server: { organization_id: 'platform', crud: { send: async () => ({ object: [] }) } }, config: { localFsRoot: '/unused' } })).reason, 'not-configured');
+    assert.equal((await initializeRepository({ server: { organization_id: 'platform', db: { execute: async () => ({ object: [] }) } }, config: { localFsRoot: '/unused' } })).reason, 'not-configured');
 });
 
 test('missing branch fails without exposing remote diagnostics or leaving a partial checkout', async t => {
@@ -102,7 +102,7 @@ test('primary prepares sibling repositories and checkpoints each current branch 
     }));
     const service = await initializeRepositories({
         isPrimary: true, organization_id: 'platform', cluster_id: 'cluster', projectRoot,
-        crud: { send: async () => ({ object: [{ repositories }] }) }
+        db: { execute: async () => ({ object: [{ repositories }] }) }
     });
     assert.equal(service.repositories.length, 2);
     assert.equal(process.env.SERVER_REPOSITORY_ROOT, path.join(root, 'app'));

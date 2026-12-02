@@ -32,9 +32,8 @@ async function setup(t, options = {}) {
     const server = {
         organization_id: 'platform', host: 'platform.test',
         authorize: { ...Authorize, check: async () => true },
-        crud: {
-            getOrganization: async () => ({ _id: 'platform' }),
-            send: async request => {
+        db: { getOrganization: async () => ({ uuid: 'platform' }),
+            execute: async request => {
                 if (request.method === 'object.read') {
                     reads.push(request);
                     if (options.failRead) return { success: false };

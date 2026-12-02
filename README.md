@@ -90,19 +90,30 @@ When every worker enters draining or cordoned mode, the Primary process automati
 
 ## Component Mesh Architecture
 
-The server composes multiple standalone CoCreate modules into a unified runtime.
+`@cocreate/cluster` creates the server object and owns process management,
+worker lifecycle, IPC, local routing, and the inter-server mesh. The separate
+`@cocreate/server` entry point composes the runtime: it initializes service
+modules and attaches them to the Cluster-created server object before calling
+`server.init()`. Cluster consumes those services from the server object; it does
+not load or initialize them itself.
 
-| Module | Responsibility |
+| Service attached by `@cocreate/server` | Responsibility |
 | --- | --- |
-| `@cocreate/certificates` | TLS certificate management |
-| `@cocreate/socket` | WebSocket server |
-| `cluster/src/send/socket` | Inter-server communication |
-| `@cocreate/crud` | Database routing |
-| `@cocreate/autoscaler` | Automatic scaling |
-| `@cocreate/telemetry` | Monitoring and metrics |
-| `@cocreate/api` | Dynamic API execution |
-| `@cocreate/file/server` | Static file serving |
-| `@cocreate/lazy-loader` | Lazy loading and webhooks |
+| `server.db` (`@cocreate/db`) | Database initialization and `execute()` requests |
+| `server.log`, `server.evaluate`, `server.kms` | Logging, AST evaluation, and key management |
+| `server.api` (`@cocreate/api`) | Dynamic API execution |
+| `server.authenticate`, `server.authorize` | Authentication and request authorization |
+| `server.workflow` (`@cocreate/workflow`) | Workflow execution |
+| `server.socket` (`@cocreate/socket`) | Worker WebSocket server |
+| `server.files` (`@cocreate/file/server`) | Static and uploaded file serving |
+| `server.tls` (`@cocreate/tls`) | TLS and certificate management |
+| `server.autoscaler`, `server.telemetry`, `server.usage` | Scaling, monitoring, and usage services |
+| `server.cron`, `server.users`, `server.agent`, `server.mcp` | Worker-side services |
+
+For example, `@cocreate/server` initializes `@cocreate/db` and assigns the
+result to `server.db` before calling `server.init()`. Cluster code uses
+`server.db.execute()` and `server.db.getOrganization()`; the database package is
+not a Cluster dependency.
 
 ---
 
@@ -111,8 +122,9 @@ The server composes multiple standalone CoCreate modules into a unified runtime.
 ### Built-in server manager
 
 Cluster resolves the manager organization ID, host, and API key through
-`config.get('manager')` after CRUD. It takes a frozen snapshot of that config
-and freezes the outbound connection after attaching its `send()` method. Later
+`config.get('manager')` after the database service is attached. It takes a frozen
+snapshot of that config and freezes the outbound connection after attaching its
+`send()` method. Later
 config changes do not alter the active connection; `send()` remains callable. When
 the configured manager organization matches this server's organization, this is
 the manager host and has no upstream `server.manager` connection. Other servers get an outbound connection
@@ -134,18 +146,18 @@ key is removed; transport routing fields remain intact. The destination URL supp
 the HTTP Host header, and the receiver derives the authoritative envelope host from it.
 The central Cluster
 HTTP handler resolves organization scope, authorizes the payload, and dispatches it
-to API, CRUD, workflow, or a registered server event. Manager has no inbound HTTP
+to API, database, workflow, or a registered server event. Manager has no inbound HTTP
 handler; its `server.manager` connection only sends requests.
 
 State's existing persistence helper mirrors successful state.save envelopes once
 after the local write. Each worker sends its existing worker section; the primary
 sends its existing primary/node section. Mirror delivery has a three-second timeout;
 failure is logged without failing or repeating local persistence. There is no
-delivery queue or replay, and direct CRUD writes outside this path are not captured.
+delivery queue or replay, and direct database writes outside this path are not captured.
 Telemetry is not mirrored.
 
 AutoScaler uses manager.send at its existing send points and preserves its drain,
-capacity and recovery sequence. Unmanaged scaling uses server.workflow.run; both operations target parent workflows. Initial
+capacity and recovery sequence. Unmanaged scaling uses server.workflow.execute; both operations target parent workflows. Initial
 server creation passes the manager credential through the private startup
 bootstrap configuration. The bootstrap includes
 the platform organization ID, platform host, and managed API key; neither the
@@ -158,8 +170,8 @@ separate work; this service does not imply those integrations are complete.
 
 Cluster owns the inbound HTTP transport. POST requests with a CoCreate JSON payload
 are scoped from the request host, authorized once, and dispatched by payload: API
-requests call `server.api.send`, CRUD requests call `server.crud.send`, workflow
-requests call `server.workflow.run`, and other methods emit their full method name
+requests call `server.api.send`, `db.*` requests call `server.db.execute`, workflow
+requests call `server.workflow.execute`, and other methods emit their full method name
 through `server.emit`. The request UUID correlates `server.send` responses with the
 open HTTP response. Bodies are limited to 1 MiB; GET and HEAD go to File Server,
 while PUT, PATCH, and DELETE return 405. `/webhooks/*` retains its dedicated API
@@ -193,7 +205,7 @@ Example workflow request body:
 
 ### Node API key initialization
 
-After CRUD initializes, the primary runs `src/apikey.js` to read one
+After `server.db` is attached, the primary runs `src/apikey.js` to read one
 upload-capable API key (`type: "key"`, `admin: true`, including the supported
 string/number boolean forms) from its configured organization's `keys` array.
 Selection is ordered by record ID. It does not infer another organization from
@@ -834,7 +846,7 @@ and calls `scaleOut(cluster)` without calculating placement. Telemetry still cal
 scale-in use the same workflow dispatch helper; the separate provisioning service is removed.
 
 AutoScaler selects its own deployment and invokes the same workflow through local
-`server.workflow.run` or upstream `server.manager.send`. The central HTTP transport
+`server.workflow.execute` or upstream `server.manager.send`. The central HTTP transport
 scopes, authorizes and dispatches that envelope. Manager has no inbound HTTP handler.
 
 

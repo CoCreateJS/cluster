@@ -1,3 +1,4 @@
+import { serverIdentity } from '@cocreate/utils';
 import Net from 'node:net';
 import Config from '@cocreate/config';
 
@@ -142,15 +143,15 @@ export function readClientHelloServerName(socket, { timeoutMs = CLIENT_HELLO_TIM
 
 /** Resolve an SNI hostname through the existing organization CRUD helper. */
 export async function resolveOrganizationForHost(server, host) {
-    if (!host || typeof server?.crud?.getOrganization !== 'function') return null;
+    if (!host || typeof server?.db?.getOrganization !== 'function') return null;
     try {
-        let organization = await server.crud.getOrganization({ host });
+        let organization = await server.db.getOrganization({ host });
         if (organization?.object) {
             organization = Array.isArray(organization.object) ? organization.object[0] : organization.object;
         } else if (Array.isArray(organization)) {
             organization = organization[0];
         }
-        return organization?._id ? { host, organization_id: String(organization._id) } : null;
+        return organization?.uuid ? { host, organization_id: String(organization.uuid) } : null;
     } catch (error) {
         console.error('[@cocreate/cluster] Failed to resolve organization for TCP affinity:', error.message);
         return null;
@@ -169,12 +170,12 @@ export async function inspectOrganizationAffinity(server, socket) {
 
 async function loadPeers(server) {
     try {
-        const response = await server.crud.send({
+        const response = await server.db.execute({
             method: 'object.read',
             array: 'servers',
             filter: {
                 query: { 'primary.status': 'running' },
-                sort: { _id: 1 },
+                sort: [{ key: 'uuid', direction: 'asc' }],
                 limit: 0
             },
             organization_id: server.organization_id,
@@ -188,8 +189,8 @@ async function loadPeers(server) {
             throw new Error(error || 'Peer server inventory is unavailable.');
         }
         server.tcp.peers = response.object
-            .filter(peer => peer?._id && String(peer._id) !== String(server.id) && peer.ip)
-            .map(({ _id, ip }) => ({ _id, ip }));
+            .filter(peer => serverIdentity(peer) && serverIdentity(peer) !== server.id && peer.ip)
+            .map(peer => ({ uuid: peer.uuid, server_id: serverIdentity(peer), ip: peer.ip }));
     } catch (error) {
         server.tcp.peers = [];
         console.error('[@cocreate/cluster] Failed to load TCP peers:', error.message);
@@ -299,6 +300,8 @@ async function init(server) {
     const reportReadiness = () => {
         const listening = server.tcp.http.listening && server.tcp.https.listening;
         if (listening === server.tcp.reportedListening) return;
+        // The first listener can open before the second during worker startup.
+        if (!listening && server.tcp.reportedListening === undefined) return;
         server.tcp.reportedListening = listening;
         if (process.connected && server.send) {
             Promise.resolve(server.send({ method: 'worker.listening', state: listening }))

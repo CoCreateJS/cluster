@@ -17,10 +17,10 @@ test('worker State applies configured proxy and cordon thresholds from local tel
 
     t.mock.method(Config, 'get', async () => undefined);
     let queryOptions;
-    const crud = { send: async () => ({}) };
+    const db = { execute: async () => ({}) };
     t.mock.method(Config, 'query', async (options, queryCrud) => {
         queryOptions = options;
-        assert.equal(queryCrud, crud);
+        assert.equal(queryCrud, db);
         return {
             enabled: true,
             proxy: { memory: { on: 75, off: 60 } },
@@ -38,7 +38,7 @@ test('worker State applies configured proxy and cordon thresholds from local tel
         organization_id: 'org-1',
         host: 'server.example',
         cluster_id: 'cluster-1',
-        crud,
+        db,
         send: () => {},
         closeEdgeListeners: () => {},
         restoreEdgeListeners: () => {},

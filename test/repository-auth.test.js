@@ -27,7 +27,7 @@ test('primary reads the tenant API deploy key and configures noninteractive, ver
     t.after(() => fs.rm(localFsRoot, { recursive: true, force: true }));
     const credential = await credentialFixture(localFsRoot);
     const profile = { ...credential, enabled: true, repository_url: remote, knownHosts: 'github.com ssh-ed25519 AAAA\n' };
-    const server = { organization_id: 'tenant', host: 'tenant.test', crud: { send: async request => {
+    const server = { organization_id: 'tenant', host: 'tenant.test', db: { execute: async request => {
         assert.equal(request.organization_id, 'tenant');
         assert.equal(request.array, 'apis');
         assert.deepEqual(request.filter.query, { _id: api, enabled: true });
@@ -52,9 +52,9 @@ test('primary reads the tenant API deploy key and configures noninteractive, ver
 test('missing credentials and malformed host verification fail closed without exposing keys', async t => {
     const localFsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'repository-auth-'));
     t.after(() => fs.rm(localFsRoot, { recursive: true, force: true }));
-    const server = { organization_id: 'tenant', crud: { send: async () => ({ object: [] }) } };
+    const server = { organization_id: 'tenant', db: { execute: async () => ({ object: [] }) } };
     await assert.rejects(authenticatedRepositoryEnvironment(server, { api, localFsRoot }, remote), /do not match/);
     const credential = await credentialFixture(localFsRoot);
-    server.crud.send = async () => ({ object: [{ ...credential, repository_url: remote, knownHosts: '' }] });
+    server.db.execute = async () => ({ object: [{ ...credential, repository_url: remote, knownHosts: '' }] });
     await assert.rejects(authenticatedRepositoryEnvironment(server, { api, localFsRoot }, remote), /verification keys/);
 });

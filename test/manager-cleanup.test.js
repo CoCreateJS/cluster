@@ -19,9 +19,8 @@ async function setup(t, { authorized = true, failUpdate = false, failDelete = fa
     const server = {
         isPrimary: false, organization_id: 'platform', host: 'platform.test',
         authorize: { request: async request => authorized ? request : undefined },
-        crud: {
-            getOrganization: async () => ({ _id: 'platform' }),
-            send: async request => {
+        db: { getOrganization: async () => ({ uuid: 'platform' }),
+            execute: async request => {
                 calls.push(structuredClone(request));
                 if (request.method === 'object.read') {
                     assert.equal(request.array, 'clusters', 'cleanup must not reread server status');

@@ -40,7 +40,7 @@ async function setup(t, options = {}) {
     const server = {
         id: '000000000000000000000001', isPrimary: true, organization_id: platform, host: 'platform.test',
         authorize: { ...Authorize, check: async () => options.authorized !== false },
-        crud: { getOrganization: async () => ({ _id: platform }), send: async request => {
+        db: { getOrganization: async () => ({ uuid: platform }), execute: async request => {
             requests.push(clone(request));
             if (request.method === 'object.delete') {
                 const records = request.organization_id === tenant ? tenantRecords : inventory;
@@ -80,7 +80,7 @@ async function setup(t, options = {}) {
             if (request.array === 'servers') return { object: [clone(update(inventory, request.object))] };
             throw new Error('Unexpected CRUD request');
         } },
-        workflow: { run: async envelope => {
+        workflow: { execute: async envelope => {
             calls.push(clone(envelope));
             assert.equal(envelope.organization_id, platform);
             const input = envelope['create-organization-server'][0];
@@ -91,7 +91,7 @@ async function setup(t, options = {}) {
             tenantRecord.primary.status = 'running'; // Simulate startup racing the provider response.
             tenantRecord.ip = '203.0.113.10';
             const patch = { _id: input.server._id, status: 'starting', 'deployment.id': 'instance-1' };
-            await server.crud.send({ method: 'object.update', array: 'servers', organization_id: platform, host: server.host, object: patch });
+            await server.db.execute({ method: 'object.update', array: 'servers', organization_id: platform, host: server.host, object: patch });
             return { 'create-organization-server': [{ patch, server: clone(inventory.get(patch._id)) }] };
         } }
     };

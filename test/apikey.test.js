@@ -25,7 +25,7 @@ function setup(options = {}) {
     const server = {
         isPrimary: options.isPrimary ?? true,
         organization_id: 'node-org', host: 'node.example.com',
-        crud: { send: async request => {
+        db: { execute: async request => {
             state.requests.push(request);
             if (options.throwRead) throw new Error('Sensitive provider diagnostics must not be forwarded');
             return options.response ?? { object: [{ key: 'test-only-upload-key' }] };

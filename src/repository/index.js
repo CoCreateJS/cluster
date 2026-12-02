@@ -1,3 +1,4 @@
+import { documentSelector } from '@cocreate/utils';
 import { initializeRepository } from './startup.js';
 import { saveRepository, authenticatedRepositoryEnvironment } from './git.js';
 import { repositoryPaths } from './workspace.js';
@@ -8,9 +9,9 @@ export async function init(server) {
     if (!server.isPrimary) return;
     const repositories = [];
     if (server.cluster_id) {
-        const result = await server.crud.send({
+        const result = await server.db.execute({
             method: 'object.read', array: 'clusters', organization_id: server.organization_id, host: server.host,
-            filter: { query: { _id: server.cluster_id }, key: { repositories: 1 }, limit: 1 }
+            filter: { query: documentSelector(server.cluster_id), key: { repositories: 1 }, limit: 1 }
         });
         const errors = Array.isArray(result?.error) ? result.error.length : result?.error;
         if (!result || result.success === false || errors || !Array.isArray(result.object)) throw new Error('Unable to read cluster repositories.');

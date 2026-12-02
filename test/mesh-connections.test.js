@@ -3,7 +3,7 @@ import test from 'node:test';
 import { EventEmitter, once } from 'node:events';
 import { WebSocket, WebSocketServer } from 'ws';
 import { decodeSegments } from '@cocreate/coson';
-import { receiveSocketSegment, releaseSocketSegments } from '@cocreate/socket/transport';
+import { receiveMeshSegment, releaseMeshSegments } from '../src/send/socket/transport.js';
 import { ServerMesh } from '../src/send/socket/index.js';
 import { ServerMeshOutbound } from '../src/send/socket/outbound.js';
 
@@ -26,7 +26,7 @@ function setup(t) {
 
 test('peer discovery queries older running servers before initiating sockets', async t => {
     const { mesh, outbound, sockets } = setup(t);
-    mesh.server.crud = { send: async request => {
+    mesh.server.db = { execute: async request => {
         assert.deepEqual(request.filter.query, { _id: { $lt: 'server-z' }, 'primary.status': 'running' });
         assert.equal(request.organization_id, 'platform');
         return { object: [{ _id: 'server-a', ip: '192.0.2.1' }, { _id: 'server-b', ip: '192.0.2.2' }] };
@@ -173,10 +173,10 @@ test('direct Mesh send preserves the envelope without adding local origin IDs', 
     mesh.server = { id: 'relay-node', workerId: 2, cluster_id: 'relay-cluster', isPrimary: true };
     const sent = [];
     mesh.controlSockets = [{ readyState: 1, send: data => {
-        const complete = receiveSocketSegment(mesh.controlSockets[0], data, typeof data !== 'string');
+        const complete = receiveMeshSegment(mesh.controlSockets[0], data, typeof data !== 'string');
         if (complete) {
             try { sent.push(decodeSegments(complete, { operators: false })); }
-            finally { releaseSocketSegments(mesh.controlSockets[0], complete); }
+            finally { releaseMeshSegments(mesh.controlSockets[0], complete); }
         }
     } }];
     const payload = { method: 'example.event', uuid: 'existing-uuid' };

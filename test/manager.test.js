@@ -53,7 +53,7 @@ async function setupState(t, { primary = true, failedMirror = false } = {}) {
             order.push('mirror'); mirrors.push(structuredClone(request));
             if (failedMirror) throw new Error('offline');
         } },
-        crud: { send: async request => {
+        db: { execute: async request => {
             if (request.method === 'object.read') return { object: [{ _id: 'server-1', primary: { status: 'running' } }] };
             order.push('local'); writes.push(structuredClone(request)); return { object: [request.object] };
         } }

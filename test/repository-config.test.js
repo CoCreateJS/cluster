@@ -10,7 +10,7 @@ function restoreEnvironment(t) {
 }
 
 test('workers never query cluster repositories or prepare checkouts', async () => {
-    assert.equal(await init({ isPrimary: false, crud: { send() { assert.fail('Worker must not read repository configuration'); } } }), undefined);
+    assert.equal(await init({ isPrimary: false, db: { execute() { assert.fail('Worker must not read repository configuration'); } } }), undefined);
 });
 
 test('primary reads cluster-owned entries without repository config overrides', async t => {
@@ -18,7 +18,7 @@ test('primary reads cluster-owned entries without repository config overrides', 
     t.mock.method(config, 'get', () => assert.fail('No repository config lookup'));
     t.mock.method(config, 'query', () => assert.fail('No configs lookup for repository settings'));
     let reads = 0;
-    const repository = await init({ isPrimary: true, projectRoot: '/srv/server', organization_id: 'tenant', cluster_id: 'cluster-1', host: 'tenant.test', crud: { send: async request => {
+    const repository = await init({ isPrimary: true, projectRoot: '/srv/server', organization_id: 'tenant', cluster_id: 'cluster-1', host: 'tenant.test', db: { execute: async request => {
         reads++;
         assert.equal(request.array, 'clusters');
         assert.equal(request.organization_id, 'tenant');
@@ -42,6 +42,6 @@ test('duplicate URL identities or checkout destinations fail before cloning', as
         [{ url: 'https://example.test/one.git' }, { url: 'https://example.test/one.git' }],
         [{ url: 'https://example.test/one.git', directory: 'same' }, { url: 'https://example.test/two.git', directory: 'same' }]
     ]) {
-        await assert.rejects(init({ isPrimary: true, cluster_id: 'cluster', crud: { send: async () => ({ object: [{ repositories: entries }] }) } }), /must be unique/);
+        await assert.rejects(init({ isPrimary: true, cluster_id: 'cluster', db: { execute: async () => ({ object: [{ repositories: entries }] }) } }), /must be unique/);
     }
 });

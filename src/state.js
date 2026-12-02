@@ -20,7 +20,7 @@ import Http from 'node:http';
 import Https from 'node:https';
 import { exec } from 'node:child_process';
 import config from '@cocreate/config';
-import { dotNotationToObject } from '@cocreate/utils';
+import { dotNotationToObject, serverQuery } from '@cocreate/utils';
 
 let server = null;
 let fallbackHttpServer = null;
@@ -97,7 +97,7 @@ export async function loadStateConfig() {
             server: server.host,
             cluster: server.cluster_id,
             worker: server.workerId
-        }, server.crud);
+        }, server.db);
     }
 
     const resolved = {
@@ -197,7 +197,8 @@ export function getServerObject(data = {}) {
         method: 'object.update',
         array: 'servers',
         object: {
-            _id: server.id,
+            uuid: server.documentUuid ?? server.id,
+            server_id: server.id,
             ...data
         },
         upsert: true,
@@ -216,7 +217,7 @@ async function persistLifecycle(payload, attempts = 5) {
 
     for (let attempt = 1; attempt <= attempts; attempt++) {
         try {
-            const response = await server.crud.send(payload);
+            const response = await server.db.execute(payload);
             const errors = Array.isArray(response?.error)
                 ? response.error
                 : response?.error
@@ -224,8 +225,18 @@ async function persistLifecycle(payload, attempts = 5) {
                     : [];
 
             if (!errors.length) {
+                if (response?.success && payload.broadcast && typeof server.send === 'function') {
+                    void Promise.resolve().then(() => server.send({ ...response, method: 'db.object.update' }))
+                        .catch(error => console.error('[@cocreate/cluster] Unable to broadcast server state:', error.message));
+                }
                 if (server.manager?.organization_id) {
-                    try { await server.manager.send(payload, { timeoutMs: 3000 }); }
+                    try {
+                        const { uuid, ...object } = payload.object;
+                        await server.manager.send({
+                            ...payload, method: 'db.object.update', object,
+                            filter: { query: serverQuery(server.id), limit: 1 }
+                        }, { timeoutMs: 3000 });
+                    }
                     catch { console.error('[@cocreate/cluster] Unable to mirror server state to its manager.'); }
                 }
                 return response;
@@ -253,11 +264,11 @@ async function persistLifecycle(payload, attempts = 5) {
  * @param {string} [overrideStatus] - Optional status override (e.g. 'stopped', 'restarting')
  */
 export async function save(overrideStatus) {
-    if (server?.crud) {
-        const current = await server.crud.send({
+    if (server?.db) {
+        const current = await server.db.execute({
             method: 'object.read',
             array: 'servers',
-            filter: { query: { _id: server.id }, limit: 1 },
+            filter: { query: serverQuery(server.id), limit: 1 },
             organization_id: server.organization_id,
             host: server.host
         });
@@ -308,7 +319,7 @@ export async function save(overrideStatus) {
 
         const payload = getServerObject(payloadData);
 
-        if (server.crud) return await persistLifecycle(payload);
+        if (server.db) return await persistLifecycle(payload);
     } else if (server) {
         const dbStatus = overrideStatus || (server.state?.isShuttingDown ? 'stopped' : 'running');
         const isStopped = dbStatus === 'stopped';
@@ -329,7 +340,7 @@ export async function save(overrideStatus) {
             }
         });
 
-        if (server.crud) return await persistLifecycle(payload);
+        if (server.db) return await persistLifecycle(payload);
     }
 }
 

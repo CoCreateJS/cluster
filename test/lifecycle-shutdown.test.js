@@ -23,7 +23,7 @@ async function setup(t) {
     const server = {
         id: 'server-1', isPrimary: true, isWorker: true, organization_id: 'platform', host: 'platform.test',
         on() {}, workers: new Map(),
-        crud: { send: async request => { if (request.method === 'object.read') return { object: [] }; order.push('persist'); return { object: [request.object] }; } },
+        db: { execute: async request => { if (request.method === 'object.read') return { object: [] }; order.push('persist'); return { object: [request.object] }; } },
         send: () => order.push('shutdown-workers')
     };
     server.state = await State.init(server);
@@ -46,7 +46,7 @@ for (const status of ['failed', 'terminating']) {
     test(`ordinary state saves leave ${status} untouched`, async t => {
         const { server } = await setup(t);
         const methods = [];
-        server.crud.send = async request => {
+        server.db.execute = async request => {
             methods.push(request.method);
             return { object: [{ primary: { status } }] };
         };
@@ -57,7 +57,7 @@ for (const status of ['failed', 'terminating']) {
     test(`shutdown completes without saving over ${status}`, async t => {
         const { server, order, triggerGlobalShutdown } = await setup(t);
         const requests = [];
-        server.crud.send = async request => {
+        server.db.execute = async request => {
             requests.push(request);
             return { object: [{ _id: server.id, primary: { status } }] };
         };
@@ -74,7 +74,7 @@ for (const status of ['failed', 'terminating']) {
 test('a failed status read prevents an unchecked lifecycle write', async t => {
     const { server } = await setup(t);
     const methods = [];
-    server.crud.send = async request => {
+    server.db.execute = async request => {
         methods.push(request.method);
         return { error: ['Database unavailable.'] };
     };
@@ -136,7 +136,7 @@ test('failed primary checkpoint still completes shutdown', async t => {
 test('the primary can recover its own Mesh failure without deleting missed-message evidence', async t => {
     const { server } = await setup(t);
     const writes = [];
-    server.crud.send = async request => {
+    server.db.execute = async request => {
         if (request.method === 'object.read') return { object: [{
             primary: { status: 'failed', failure: { source: 'mesh' } }, queuedMessages: [{ uuid: 'missed' }]
         }] };

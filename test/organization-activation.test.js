@@ -11,7 +11,7 @@ function setup({ records = [], response, pendingRead } = {}) {
     mesh.server = {
         isPrimary: true, id: 'platform-node', organization_id: 'platform', host: 'platform.test',
         manager: { startCluster: id => { calls.push(id); } },
-        crud: { send: async request => {
+        db: { execute: async request => {
             reads.push(request);
             assert.equal(request.array, 'servers');
             assert.equal(request.organization_id, 'platform');
