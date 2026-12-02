@@ -7,7 +7,7 @@ import apiKeySeed from '../../../app/src/apps/api-keys/config/data.json' with { 
 
 const id = 'server-1';
 const update = status => ({
-    method: 'object.update', array: 'servers', object: { _id: id, 'primary.status': status }
+    method: 'db.object.update', array: 'servers', object: { _id: id, 'primary.status': status }
 });
 
 async function setup(t, { authorized = true, failUpdate = false, failDelete = false } = {}) {
@@ -22,13 +22,13 @@ async function setup(t, { authorized = true, failUpdate = false, failDelete = fa
         db: { getOrganization: async () => ({ uuid: 'platform' }),
             execute: async request => {
                 calls.push(structuredClone(request));
-                if (request.method === 'object.read') {
+                if (request.method === 'db.object.read') {
                     assert.equal(request.array, 'clusters', 'cleanup must not reread server status');
                     assert.deepEqual(request.filter.query, { _id: 'cluster-1', type: 'organization' });
                     assert.equal(request.organization_id, 'platform');
                     return { object: [{ _id: 'cluster-1', type: 'organization', name: 'Production', manager: { organization_id: 'platform', host: 'platform.test', for: 'tenant' }, host: 'tenant.test' }] };
                 }
-                if (request.method === 'object.delete') {
+                if (request.method === 'db.object.delete') {
                     if (failDelete) return { error: ['Deletion unavailable'] };
                     const record = copies.get(request.organization_id);
                     copies.delete(request.organization_id);
@@ -72,7 +72,7 @@ test('a persisted terminating update schedules both inventory deletions after ex
     assert.equal(calls.length, 1);
     await advance(t, 1);
     assert.equal(copies.size, 0);
-    assert.deepEqual(calls.map(call => call.method), ['object.update', 'object.read', 'object.delete', 'object.delete']);
+    assert.deepEqual(calls.map(call => call.method), ['db.object.update', 'db.object.read', 'db.object.delete', 'db.object.delete']);
     assert.deepEqual(calls.slice(-2).map(call => [call.organization_id, call.host]),
         [['tenant', 'tenant.test'], ['platform', 'platform.test']]);
 });
@@ -85,7 +85,7 @@ test('duplicate terminating reports do not postpone or duplicate the pending cle
     await advance(t, 30000);
     assert.equal(copies.size, 0);
     await advance(t, 60000);
-    assert.equal(calls.filter(call => call.method === 'object.delete').length, 2);
+    assert.equal(calls.filter(call => call.method === 'db.object.delete').length, 2);
 });
 
 test('a persisted failure cancels pending cleanup and retains both inventories without another lookup', async t => {
@@ -96,7 +96,7 @@ test('a persisted failure cancels pending cleanup and retains both inventories w
     await advance(t, 600000);
     assert.equal(copies.size, 2);
     assert.equal(copies.get('platform').primary.status, 'failed');
-    assert.deepEqual(calls.map(call => call.method), ['object.update', 'object.update']);
+    assert.deepEqual(calls.map(call => call.method), ['db.object.update', 'db.object.update']);
 });
 
 test('a rejected failure update cannot cancel an authoritative cleanup timer', async t => {
@@ -112,11 +112,11 @@ test('AutoScaler cleanup can win the race with the Manager timer without causing
     const { server, copies, calls, logs } = await setup(t);
     await post(server.manager, update('terminating'));
     copies.delete('tenant');
-    await post(server.manager, { method: 'object.delete', array: 'servers', object: { _id: id } });
+    await post(server.manager, { method: 'db.object.delete', array: 'servers', object: { _id: id } });
     await advance(t, 60000);
     assert.equal(copies.size, 0);
     assert.deepEqual(logs, []);
-    assert.equal(calls.filter(call => call.method === 'object.delete').length, 3);
+    assert.equal(calls.filter(call => call.method === 'db.object.delete').length, 3);
 });
 
 for (const status of ['failed', 'running', 'provisioning']) {
@@ -139,7 +139,7 @@ test('unsuccessful persistence does not schedule cleanup', async t => {
 
 test('Manager deletion is authorized, parent-scoped, idempotent and does not mirror back', async t => {
     const { server, copies, calls } = await setup(t);
-    const request = { method: 'object.delete', array: 'servers', object: { _id: id },
+    const request = { method: 'db.object.delete', array: 'servers', object: { _id: id },
         organization_id: 'forged', host: 'forged.test', upsert: true };
     for (let attempt = 0; attempt < 2; attempt++) assert.equal((await post(server.manager, request)).status, 200);
     assert.equal(copies.has('tenant'), true);
@@ -153,7 +153,7 @@ test('Manager deletion is authorized, parent-scoped, idempotent and does not mir
 
 test('unauthorized Manager deletion does not reach CRUD', async t => {
     const { server, calls } = await setup(t, { authorized: false });
-    assert.equal((await post(server.manager, { method: 'object.delete', array: 'servers', object: { _id: id } })).status, 403);
+    assert.equal((await post(server.manager, { method: 'db.object.delete', array: 'servers', object: { _id: id } })).status, 403);
     assert.deepEqual(calls, []);
 });
 
@@ -164,7 +164,7 @@ test('Manager reports actual deletion failure instead of treating it as an absen
     assert.equal(copies.size, 2);
     assert.equal(logs.length, 1);
     assert.match(logs[0][0], /Managed server inventory cleanup failed/);
-    assert.equal((await post(server.manager, { method: 'object.delete', array: 'servers', object: { _id: id } })).status, 500);
+    assert.equal((await post(server.manager, { method: 'db.object.delete', array: 'servers', object: { _id: id } })).status, 500);
 });
 
 test('managed-cluster role grants deletion only for server inventory', () => {

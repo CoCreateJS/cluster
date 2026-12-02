@@ -61,7 +61,7 @@ test('Socket to IPC and IPC to Socket preserve CoSON operators and binary bytes'
     mesh.organizations.set('tenant-a', [peer]);
 
     const socketMessage = {
-        method: 'object.update', organization_id: 'tenant-a',
+        method: 'db.object.update', organization_id: 'tenant-a',
         serverId: 'remote-origin', workerId: 8, uuid: 'socket-to-ipc',
         object: {
             created: { $date: 1700000000123 }, label: '東京 🗼', data: 'binary[0]',

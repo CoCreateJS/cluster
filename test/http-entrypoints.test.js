@@ -75,14 +75,14 @@ test('component HTTP entrances require affirmative authorization', async () => {
 test('manager applies authorized server patches in parent scope without invoking local state save', async () => {
     const patch = { _id: 'server-1', worker2: { status: 'stopped' } };
     const result = await request('manager', {
-        method: 'object.update', array: 'servers', object: patch, organization_id: 'tenant', host: 'tenant.test', upsert: true
+        method: 'db.object.update', array: 'servers', object: patch, organization_id: 'tenant', host: 'tenant.test', upsert: true
     }, { authorize: () => true });
     assert.equal(result.status, 200);
     assert.deepEqual(result.calls.find(([name]) => name === 'crud')[1], {
-        method: 'object.update', array: 'servers', object: patch, upsert: true, organization_id: 'platform', host: 'platform.test'
+        method: 'db.object.update', array: 'servers', object: patch, upsert: true, organization_id: 'platform', host: 'platform.test'
     });
-    assert.equal((await request('manager', { method: 'object.update', array: 'contacts', object: patch }, { authorize: () => true })).status, 400);
-    assert.equal((await request('manager', { method: 'object.update', array: 'servers', object: patch })).status, 403);
+    assert.equal((await request('manager', { method: 'db.object.update', array: 'contacts', object: patch }, { authorize: () => true })).status, 400);
+    assert.equal((await request('manager', { method: 'db.object.update', array: 'servers', object: patch })).status, 403);
 });
 
 test('default permissions remain the authorization service responsibility', async () => {
@@ -198,7 +198,7 @@ test('each component rejects scope and operation changes made during authorizati
         ['api', api, 'api', 'other-provider'],
         ['api', api, 'endpoint', 'delete-instance'],
         ['workflow', { scale: [{}] }, 'method', 'workflow.other'],
-        ['manager', { method: 'object.update', array: 'servers', object: { _id: 'server-1' } }, 'array', 'contacts']
+        ['manager', { method: 'db.object.update', array: 'servers', object: { _id: 'server-1' } }, 'array', 'contacts']
     ]) {
         const result = await request(kind, input, { authorize: envelope => {
             envelope[field] = value;
@@ -220,7 +220,7 @@ test('empty authorization errors allow sanitized operations, while malformed gra
 test('workflow and manager HTTP entrances retain request validation and body limits', async () => {
     for (const [kind, input] of [
         ['workflow', { scale: [{}] }],
-        ['manager', { method: 'object.update', array: 'servers', object: { _id: 'server-1' } }]
+        ['manager', { method: 'db.object.update', array: 'servers', object: { _id: 'server-1' } }]
     ]) {
         for (const [options, expected] of [
             [{ method: 'GET' }, 405],

@@ -224,7 +224,7 @@ export function init(server) {
         const organization = await server.db.getOrganization({ host });
         if (!organization?.uuid || organization.error) return null;
         const result = await server.db.execute({
-            method: 'object.read',
+            method: 'db.object.read',
             array: TOKEN_ARRAY,
             organization_id: organization.uuid,
             host,

@@ -40,7 +40,7 @@ test('a real socket response uses server.send once and fans out without socket f
     const manager = new SocketServer(server);
     server.socket = manager.collection;
     let completion;
-    manager.on('object.read', data => {
+    manager.on('db.object.read', data => {
         completion = server.send({ ...data, object: [{ _id: 'read-result' }] });
     });
     let url;
@@ -64,7 +64,7 @@ test('a real socket response uses server.send once and fans out without socket f
     await SocketClient.init();
     const host = `ws://127.0.0.1:${http.address().port}`;
     url = `${host}/org`;
-    const response = await SocketClient.send({ method: 'object.read', host, organization_id: 'org',
+    const response = await SocketClient.send({ method: 'db.object.read', host, organization_id: 'org',
         array: 'local-test', broadcast: false, broadcastSender: true });
     await completion;
     assert.deepEqual(response.object, [{ _id: 'read-result' }]);

@@ -38,7 +38,7 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
             shutdown: payload => calls.push(['shutdown', payload])
         },
         db: { execute: async request => {
-            if (request.method === 'object.update') {
+            if (request.method === 'db.object.update') {
                 record.primary.status = request.object['primary.status'];
                 calls.push(['status', record.primary.status]);
                 return { object: [structuredClone(record)] };

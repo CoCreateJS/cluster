@@ -42,7 +42,7 @@ async function setup(t, options = {}) {
         authorize: { ...Authorize, check: async () => options.authorized !== false },
         db: { getOrganization: async () => ({ uuid: platform }), execute: async request => {
             requests.push(clone(request));
-            if (request.method === 'object.delete') {
+            if (request.method === 'db.object.delete') {
                 const records = request.organization_id === tenant ? tenantRecords : inventory;
                 for (const record of request.object) records.delete(record._id);
                 return { object: [] };
@@ -53,7 +53,7 @@ async function setup(t, options = {}) {
             }
             assert.equal(request.organization_id, platform);
             const query = request.filter?.query;
-            if (request.method === 'object.read') {
+            if (request.method === 'db.object.read') {
                 if (request.array === 'organizations') return { object: [{ _id: tenant, cluster_id: clusterId, bootstrapStorage: {
                     name: 'tenant-storage', provider: 'mongodb', connectionString: 'mongodb://tenant-only.test'
                 } }] };
@@ -91,7 +91,7 @@ async function setup(t, options = {}) {
             tenantRecord.primary.status = 'running'; // Simulate startup racing the provider response.
             tenantRecord.ip = '203.0.113.10';
             const patch = { _id: input.server._id, status: 'starting', 'deployment.id': 'instance-1' };
-            await server.db.execute({ method: 'object.update', array: 'servers', organization_id: platform, host: server.host, object: patch });
+            await server.db.execute({ method: 'db.object.update', array: 'servers', organization_id: platform, host: server.host, object: patch });
             return { 'create-organization-server': [{ patch, server: clone(inventory.get(patch._id)) }] };
         } }
     };
@@ -152,7 +152,7 @@ test('managed scale-out reuses creation with selected placement and tenant boots
     assert.deepEqual(requests[0].filter.query, {
         _id: clusterId, type: 'organization', 'manager.organization_id': platform
     });
-    assert.ok(requests.filter(request => request.method === 'object.read').every(request => request.organization_id === platform));
+    assert.ok(requests.filter(request => request.method === 'db.object.read').every(request => request.organization_id === platform));
 });
 
 test('manager authorizes before reading cluster metadata or performing managed work', async t => {
@@ -322,7 +322,7 @@ test('startCluster resolves the managed cluster and creates without a second ser
     assert.equal(handler.startCluster(tenant), undefined);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests.filter(request => request.array === 'clusters').length, 1);
-    assert.equal(requests.filter(request => request.array === 'servers' && request.method === 'object.read').length, 0);
+    assert.equal(requests.filter(request => request.array === 'servers' && request.method === 'db.object.read').length, 0);
     assert.equal(calls.length, 1);
     assert.equal(inventory.size, 1);
 });

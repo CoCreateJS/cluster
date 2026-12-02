@@ -23,7 +23,7 @@ async function setup(t) {
         closeEdgeListeners: () => order.push('cordon'),
         socket: { destroyAll: () => order.push('drain') },
         send: () => {},
-        db: { execute: async request => { if (request.method === 'object.read') return { object: [] }; order.push('save'); return { object: [request.object] }; } },
+        db: { execute: async request => { if (request.method === 'db.object.read') return { object: [] }; order.push('save'); return { object: [request.object] }; } },
         repository: { stop: () => { throw new Error('workers must not checkpoint repositories'); } },
         shutdownHandlers: new Set()
     };
@@ -58,7 +58,7 @@ for (const status of ['failed', 'terminating']) {
             return { object: [{ primary: { status } }] };
         };
         await shutdownWorker('PRIMARY_SHUTDOWN');
-        assert.deepEqual(methods, ['object.read']);
+        assert.deepEqual(methods, ['db.object.read']);
         assert.ok(order.includes('drain'));
         assert.equal(order.at(-1), 'exit:0');
     });

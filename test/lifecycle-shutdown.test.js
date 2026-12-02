@@ -23,7 +23,7 @@ async function setup(t) {
     const server = {
         id: 'server-1', isPrimary: true, isWorker: true, organization_id: 'platform', host: 'platform.test',
         on() {}, workers: new Map(),
-        db: { execute: async request => { if (request.method === 'object.read') return { object: [] }; order.push('persist'); return { object: [request.object] }; } },
+        db: { execute: async request => { if (request.method === 'db.object.read') return { object: [] }; order.push('persist'); return { object: [request.object] }; } },
         send: () => order.push('shutdown-workers')
     };
     server.state = await State.init(server);
@@ -52,7 +52,7 @@ for (const status of ['failed', 'terminating']) {
         };
         await server.state.save();
         await server.state.save('stopped');
-        assert.deepEqual(methods, ['object.read', 'object.read']);
+        assert.deepEqual(methods, ['db.object.read', 'db.object.read']);
     });
     test(`shutdown completes without saving over ${status}`, async t => {
         const { server, order, triggerGlobalShutdown } = await setup(t);
@@ -66,7 +66,7 @@ for (const status of ['failed', 'terminating']) {
         assert.equal(order.at(-1), 'poweroff');
         assert.ok(order.includes('shutdown-workers'));
         assert.equal(requests.length, 2);
-        assert.ok(requests.every(request => request.method === 'object.read'));
+        assert.ok(requests.every(request => request.method === 'db.object.read'));
         assert.equal(requests[0].filter.query._id, server.id);
     });
 }
@@ -79,7 +79,7 @@ test('a failed status read prevents an unchecked lifecycle write', async t => {
         return { error: ['Database unavailable.'] };
     };
     await assert.rejects(server.state.save('stopped'), /Unable to read server status/);
-    assert.deepEqual(methods, ['object.read']);
+    assert.deepEqual(methods, ['db.object.read']);
 });
 
 test('primary shutdown does not run worker service handlers', async t => {
@@ -137,7 +137,7 @@ test('the primary can recover its own Mesh failure without deleting missed-messa
     const { server } = await setup(t);
     const writes = [];
     server.db.execute = async request => {
-        if (request.method === 'object.read') return { object: [{
+        if (request.method === 'db.object.read') return { object: [{
             primary: { status: 'failed', failure: { source: 'mesh' } }, queuedMessages: [{ uuid: 'missed' }]
         }] };
         writes.push(request);

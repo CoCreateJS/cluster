@@ -40,7 +40,7 @@ test('primary fetches its own organization key and persists it through real Conf
     assert.equal(result, undefined, 'Do not return the credential to callers');
     assert.equal(state.requests.length, 1);
     assert.deepEqual(state.requests[0], {
-        method: 'object.read', organization_id: 'node-org', host: 'node.example.com', array: 'keys',
+        method: 'db.object.read', organization_id: 'node-org', host: 'node.example.com', array: 'keys',
         filter: {
             query: { type: 'key', admin: { $in: [true, 'true', 1, '1'] } },
             key: { key: 1 }, sort: { _id: 1 }, limit: 1

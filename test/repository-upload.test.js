@@ -17,7 +17,7 @@ function fixture({ failCompletion = false, failLocal = false } = {}) {
             requests.push(structuredClone(request));
             assert.equal(request.organization_id, 'tenant');
             if (request.array === 'clusters') {
-                if (request.method === 'object.read') return { object: [structuredClone(cluster)] };
+                if (request.method === 'db.object.read') return { object: [structuredClone(cluster)] };
                 if (failCompletion) return { error: ['failed'] };
                 for (const [field, value] of Object.entries(request.object)) {
                     if (field === '_id') continue;
@@ -29,13 +29,13 @@ function fixture({ failCompletion = false, failLocal = false } = {}) {
                 return { object: [structuredClone(cluster)] };
             }
             assert.equal(request.array, 'repository_upload_reservations');
-            if (request.method === 'object.create') {
+            if (request.method === 'db.object.create') {
                 if (failLocal) return { error: ['offline'] };
                 if (reservations.has(request.object._id)) return { error: ['duplicate'] };
                 reservations.set(request.object._id, structuredClone(request.object));
                 return { object: [request.object] };
             }
-            if (request.method === 'object.read') return { object: [...reservations.values()] };
+            if (request.method === 'db.object.read') return { object: [...reservations.values()] };
             reservations.delete(request.object[0]._id); return { object: [] };
         } }
     };

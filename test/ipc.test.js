@@ -501,7 +501,7 @@ test('send starts local, worker and cluster delivery independently and awaits lo
     };
     server.send = initIPC(server, pending);
     const socket = { purpose: 'ordinary payload' };
-    const payload = { method: 'object.read', organization_id: 'org', clientId: 'client', socket,
+    const payload = { method: 'db.object.read', organization_id: 'org', clientId: 'client', socket,
         broadcastSender: true };
     let complete = false;
     const result = server.send(payload).then(value => { complete = true; return value; });
@@ -528,7 +528,7 @@ test('destination server, cluster and worker filters apply before local client d
         socket: { send: data => local.push(data) }, cluster: { send() {} }, emit() {} };
     const send = initIPC(server, new Map());
     for (const target of [{ server: 'other' }, { cluster: 'other' }, { worker: 2 }]) {
-        await send({ method: 'object.read', organization_id: 'org', ...target });
+        await send({ method: 'db.object.read', organization_id: 'org', ...target });
     }
     assert.equal(local.length, 0);
     assert.equal(received.length, 1);
@@ -542,7 +542,7 @@ test('local socket failure does not prevent forwarding and rejects the caller aw
         socket: { send() { throw new Error('local delivery failed'); } },
         cluster: { send: data => forwarded.push(data) }, emit() {} };
     const send = initIPC(server, new Map());
-    await assert.rejects(send({ method: 'object.read', organization_id: 'org' }), /local delivery failed/);
+    await assert.rejects(send({ method: 'db.object.read', organization_id: 'org' }), /local delivery failed/);
     assert.equal(received.length, 1);
     assert.equal(forwarded.length, 1);
 });
@@ -551,7 +551,7 @@ test('remote worker IDs do not exclude a same-numbered local worker', async () =
     const received = [];
     const server = { id: 'node', isPrimary: true, workers: new Map([[1, createWorker(1, received)]]),
         organizationWorkers: new Map([['org', new Set([1])]]), emit() {} };
-    await initIPC(server, new Map())({ method: 'object.read', organization_id: 'org',
+    await initIPC(server, new Map())({ method: 'db.object.read', organization_id: 'org',
         serverId: 'remote-node', workerId: 1, broadcastSender: false });
     assert.deepEqual(received.map(item => item.id), [1]);
 });
@@ -577,7 +577,7 @@ test('a worker sends locally and upstream once; receiving another worker deliver
         socket: { send: data => local.push(data) }, emit: (...args) => events.push(args) };
     server.send = initIPC(server, pending);
     const socket = { purpose: 'ordinary payload' };
-    await server.send({ method: 'object.read', organization_id: 'org', socket, broadcastSender: true });
+    await server.send({ method: 'db.object.read', organization_id: 'org', socket, broadcastSender: true });
     assert.equal(local.length, 1);
     assert.equal(upstream.length, 1);
     assert.equal(upstream[0].serverId, 'node');
@@ -585,10 +585,10 @@ test('a worker sends locally and upstream once; receiving another worker deliver
     assert.deepEqual(upstream[0].socket, socket);
     assert.equal(pending.size, 0);
     const receive = process.listeners('message').find(listener => !previous.has(listener));
-    await receive(toFrame({ method: 'object.read', organization_id: 'org', serverId: 'remote', workerId: 2 }));
+    await receive(toFrame({ method: 'db.object.read', organization_id: 'org', serverId: 'remote', workerId: 2 }));
     assert.equal(local.length, 2);
     assert.equal(upstream.filter(data => !data.response).length, 1, 'Incoming delivery only sends its terminal reply');
-    await receive(toFrame({ method: 'object.read', organization_id: 'org', worker: 2 }));
+    await receive(toFrame({ method: 'db.object.read', organization_id: 'org', worker: 2 }));
     assert.equal(local.length, 2, 'A delivery targeted to another worker must not reach this worker');
     assert.equal(events.length, 0);
 });
@@ -667,7 +667,7 @@ test('a local send fills empty origin fields without changing destination fields
     const forwarded = [];
     const server = { id: 'node', workerId: 1, cluster_id: 'origin-cluster', isPrimary: true, isWorker: true,
         workers: new Map(), cluster: { send: payload => forwarded.push(payload) }, emit() {} };
-    const payload = { method: 'object.read', organization_id: 'org', uuid: 'existing-uuid',
+    const payload = { method: 'db.object.read', organization_id: 'org', uuid: 'existing-uuid',
         serverId: '', workerId: null, clusterId: '',
         server: 'destination-node', cluster: 'destination-cluster', worker: 2 };
     await initIPC(server, new Map())(payload);
@@ -706,7 +706,7 @@ for (const origin of [
     test(`relayed origin remains unchanged: ${JSON.stringify(origin)}`, async () => {
         const server = { id: 'node', workerId: 1, cluster_id: 'local-cluster', isPrimary: true,
             workers: new Map(), emit() {} };
-        const payload = { method: 'object.read', organization_id: 'org', ...origin };
+        const payload = { method: 'db.object.read', organization_id: 'org', ...origin };
         await initIPC(server, new Map())(payload);
         for (const field of ['serverId', 'workerId', 'clusterId']) {
             assert.equal(payload[field], origin[field]);
@@ -721,7 +721,7 @@ test('receiving IPC traffic does not stamp the receiving node or worker as its o
     initIPC(server, new Map());
     const source = createWorker(7, []);
     const receive = cluster.listeners('message').at(-1);
-    await receive(source, toFrame({ method: 'object.read', organization_id: 'org', uuid: 'relayed', serverId: 'original-node' }));
+    await receive(source, toFrame({ method: 'db.object.read', organization_id: 'org', uuid: 'relayed', serverId: 'original-node' }));
     const reply = source.responses[0];
     assert.equal(reply.serverId, 'original-node');
     assert.equal('workerId' in reply, false);
@@ -740,7 +740,7 @@ test('CRUD awareness targets matching workers and returns reads only to the requ
     addAwareness(server.workers.awareness, 'org', ['document-a'], 1);
     addAwareness(server.workers.awareness, 'org', ['document-a'], 2);
     const send = initIPC(server, new Map());
-    await send({ method: 'object.update', organization_id: 'org', serverId: 'node', workerId: 1,
+    await send({ method: 'db.object.update', organization_id: 'org', serverId: 'node', workerId: 1,
         awareness: ['document-a'], object: [{ _id: 'a', $set: { value: 2 } }] });
     assert.deepEqual(received.map(item => item.id), [2]);
     assert.equal(received[0].payload.object[0].$set.value, 2);
@@ -749,7 +749,7 @@ test('CRUD awareness targets matching workers and returns reads only to the requ
     received.length = 0;
     const requester = server.workers.get(1);
     const receive = cluster.listeners('message').at(-1);
-    await receive(requester, toFrame({ method: 'object.read', organization_id: 'org', serverId: 'node', workerId: 1,
+    await receive(requester, toFrame({ method: 'db.object.read', organization_id: 'org', serverId: 'node', workerId: 1,
         awareness: ['document-a'], object: [{ _id: 'a', value: 2 }] }));
     assert.equal(received.length, 0);
     assert.equal(requester.responses.length, 1, 'the read response returns to its requesting worker');

@@ -171,7 +171,7 @@ export async function inspectOrganizationAffinity(server, socket) {
 async function loadPeers(server) {
     try {
         const response = await server.db.execute({
-            method: 'object.read',
+            method: 'db.object.read',
             array: 'servers',
             filter: {
                 query: { 'primary.status': 'running' },

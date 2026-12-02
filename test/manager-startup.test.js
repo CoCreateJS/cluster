@@ -8,7 +8,7 @@ import { init as initManager } from '../src/manager.js';
 
 const serverId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const create = { api: 'cloud', endpoint: 'create-instance', method: 'post', data: { server_id: serverId } };
-const update = id => ({ method: 'object.update', array: 'servers', object: { _id: id, primary: { status: 'running' } } });
+const update = id => ({ method: 'db.object.update', array: 'servers', object: { _id: id, primary: { status: 'running' } } });
 
 async function post(manager, input) {
     const req = Readable.from([JSON.stringify(input)]);
@@ -34,7 +34,7 @@ async function setup(t, options = {}) {
         authorize: { ...Authorize, check: async () => true },
         db: { getOrganization: async () => ({ uuid: 'platform' }),
             execute: async request => {
-                if (request.method === 'object.read') {
+                if (request.method === 'db.object.read') {
                     reads.push(request);
                     if (options.failRead) return { success: false };
                     return { object: [records.get(request.filter.query._id)].filter(Boolean) };

@@ -10,7 +10,7 @@ export async function init(server) {
     const repositories = [];
     if (server.cluster_id) {
         const result = await server.db.execute({
-            method: 'object.read', array: 'clusters', organization_id: server.organization_id, host: server.host,
+            method: 'db.object.read', array: 'clusters', organization_id: server.organization_id, host: server.host,
             filter: { query: documentSelector(server.cluster_id), key: { repositories: 1 }, limit: 1 }
         });
         const errors = Array.isArray(result?.error) ? result.error.length : result?.error;

@@ -194,7 +194,7 @@ function setupSignalHandlers() {
  */
 export function getServerObject(data = {}) {
     return {
-        method: 'object.update',
+        method: 'db.object.update',
         array: 'servers',
         object: {
             uuid: server.documentUuid ?? server.id,
@@ -266,7 +266,7 @@ async function persistLifecycle(payload, attempts = 5) {
 export async function save(overrideStatus) {
     if (server?.db) {
         const current = await server.db.execute({
-            method: 'object.read',
+            method: 'db.object.read',
             array: 'servers',
             filter: { query: serverQuery(server.id), limit: 1 },
             organization_id: server.organization_id,
