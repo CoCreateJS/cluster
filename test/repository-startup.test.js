@@ -27,7 +27,7 @@ async function setup(t) {
     await git('commit', '-am', 'dev');
     await git('checkout', 'main');
     const config = { localFsRoot: path.join(root, 'organizations'), url: source, branch: 'dev', directory: 'app' };
-    const server = { organization_id: 'platform' };
+    const server = { organizationId: 'platform' };
     return { source, server, config };
 }
 
@@ -65,7 +65,7 @@ test('startup uses only the cluster entry and never falls back to organization m
 test('startup skips disabled or unconfigured repositories', async () => {
     assert.equal((await initializeRepository({ server: {}, config: { enabled: false } })).reason, 'disabled');
     assert.equal((await initializeRepository({ server: {}, config: { onStartup: false } })).reason, 'disabled');
-    assert.equal((await initializeRepository({ server: { organization_id: 'platform', db: { execute: async () => ({ object: [] }) } }, config: { localFsRoot: '/unused' } })).reason, 'not-configured');
+    assert.equal((await initializeRepository({ server: { organizationId: 'platform', db: { execute: async () => ({ object: [] }) } }, config: { localFsRoot: '/unused' } })).reason, 'not-configured');
 });
 
 test('missing branch fails without exposing remote diagnostics or leaving a partial checkout', async t => {
@@ -101,7 +101,7 @@ test('primary prepares sibling repositories and checkpoints each current branch 
         if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i];
     }));
     const service = await initializeRepositories({
-        isPrimary: true, organization_id: 'platform', cluster_id: 'cluster', projectRoot,
+        isPrimary: true, organizationId: 'platform', cluster_id: 'cluster', projectRoot,
         db: { execute: async () => ({ object: [{ repositories }] }) }
     });
     assert.equal(service.repositories.length, 2);

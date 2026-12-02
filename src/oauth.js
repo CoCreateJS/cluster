@@ -226,7 +226,7 @@ export function init(server) {
         const result = await server.db.execute({
             method: 'db.object.read',
             array: TOKEN_ARRAY,
-            organization_id: organization.uuid,
+            organizationId: organization.uuid,
             host,
             filter: { query: { type: 'token', token_hash: hash(bearer) }, limit: 1 }
         });
@@ -237,14 +237,14 @@ export function init(server) {
 
         const token = result.object?.[0];
         const requestedScopes = Array.isArray(scope) ? scope : scope ? [scope] : [];
-        if (!token || !token.user_id || token.expires_at <= Date.now() ||
+        if (!token || !token.userId || token.expires_at <= Date.now() ||
             (resource && token.resource !== resource) ||
             requestedScopes.some(value => !token.scope?.includes(value))) return null;
 
         return {
-            organization_id: organization.uuid,
+            organizationId: organization.uuid,
             host,
-            user_id: token.user_id,
+            userId: token.userId,
             oauth: true,
             scope: token.scope || []
         };
@@ -259,22 +259,22 @@ export function init(server) {
             }
 
             const request = await requestFor(req);
-            let user_id;
+            let userId;
             if (name === 'decision' && request.body.approved === true) {
                 const sessionToken = cookieToken(req);
                 if (sessionToken && server.authenticate?.decodeToken) {
                     const session = await server.authenticate.decodeToken(
                         sessionToken, organization.uuid, undefined, host
                     );
-                    if (session?.expires > Date.now()) user_id = session.user_id;
+                    if (session?.expires > Date.now()) userId = session.userId;
                 }
             }
             const payload = {
                 method: `workflow.oauth.${name}`,
                 [`oauth.${name}`]: { request },
-                organization_id: organization.uuid,
+                organizationId: organization.uuid,
                 host,
-                ...(user_id && { user_id, key_id: user_id })
+                ...(userId && { userId, key_id: userId })
             };
             const result = await server.workflow.execute(payload);
             if (result?.error?.length || result?.success === false) {

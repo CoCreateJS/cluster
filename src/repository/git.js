@@ -24,13 +24,13 @@ export async function authenticatedRepositoryEnvironment(server, settings, remot
     const env = repositoryEnvironment(remoteUrl);
     if (!settings.api) return env;
     signal?.throwIfAborted();
-    if (typeof settings.api !== 'string' || !settings.api.trim() || !server.organization_id) throw new Error('Repository authentication requires an API reference and node organization.');
+    if (typeof settings.api !== 'string' || !settings.api.trim() || !server.organizationId) throw new Error('Repository authentication requires an API reference and node organization.');
     const ssh = /^git@github\.com:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\.git$/.test(remoteUrl);
     if (!ssh) throw new Error('Repository API credentials require a GitHub SSH repository URL.');
     let response;
     try {
         response = await server.db.execute({
-            method: 'db.object.read', array: 'apis', organization_id: server.organization_id, host: server.host,
+            method: 'db.object.read', array: 'apis', organizationId: server.organizationId, host: server.host,
             filter: {
                 query: { ...(/^(?:[a-f\d]{24}|[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i.test(settings.api)
                     ? documentSelector(settings.api) : { name: settings.api }), enabled: true },
@@ -68,7 +68,7 @@ export async function authenticatedRepositoryEnvironment(server, settings, remot
 
 /** Save only the server organization's existing checkout; never clone or switch branches. */
 export async function saveRepository({ server, localFsRoot, settings = {}, reason = 'shutdown', signal }) {
-    if (!server.organization_id || !/^[A-Za-z0-9_-]+$/.test(server.organization_id)) throw new Error('Repository shutdown requires the platform organization.');
+    if (!server.organizationId || !/^[A-Za-z0-9_-]+$/.test(server.organizationId)) throw new Error('Repository shutdown requires the platform organization.');
     signal?.throwIfAborted();
     const { root: configuredRoot, workspace } = repositoryPaths({ ...settings, localFsRoot: localFsRoot || settings.localFsRoot }, server.projectRoot);
     try {

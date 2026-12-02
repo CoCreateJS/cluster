@@ -30,7 +30,7 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
         deployment: { cloud: 'cloud', dns: [], id: 'vm', region: 'us-east-1', vCPU: 2, memoryGb: 2 } };
     const calls = [];
     const server = Object.assign(new EventEmitter(), {
-        id: 'node', organization_id: 'tenant', host: 'tenant.test', cluster_id: 'cluster',
+        id: 'node', organizationId: 'tenant', host: 'tenant.test', cluster_id: 'cluster',
         isPrimary: true, isWorker: true, workers: new Map(),
         workflow: { execute: async request => { calls.push(['terminate', request]); return { success: true }; } },
         state: {
@@ -72,7 +72,7 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
         return manager;
     });
     function connect(worker = 0, id = `client-${worker}`) {
-        const socket = Object.assign(new EventEmitter(), { id, clientId: id, organization_id: 'tenant', host: 'tenant.test' });
+        const socket = Object.assign(new EventEmitter(), { id, clientId: id, organizationId: 'tenant', host: 'tenant.test' });
         managers[worker].add(socket);
         return socket;
     }
@@ -121,7 +121,7 @@ test('low CPU and memory alone cannot remove the last node', async t => {
 
 test('confirmed organization removal can reach zero without CPU or memory samples', async t => {
     const { server, calls } = await setup(t, { telemetry: false });
-    server.emit('orgDisconnected', { organization_id: 'tenant' });
+    server.emit('orgDisconnected', { organizationId: 'tenant' });
     await setImmediate();
     await advance(t, 1000);
     assert.equal(calls.filter(call => call[0] === 'terminate').length, 1);
@@ -129,7 +129,7 @@ test('confirmed organization removal can reach zero without CPU or memory sample
 
 test('another organization removal does not terminate this node', async t => {
     const { server, calls } = await setup(t);
-    server.emit('orgDisconnected', { organization_id: 'other-tenant' });
+    server.emit('orgDisconnected', { organizationId: 'other-tenant' });
     await advance(t, 61000);
     assert.deepEqual(calls, []);
 });
@@ -165,7 +165,7 @@ test('client return recreates the own organization after uniform idle cleanup', 
 
 test('a remote Mesh departure removes peer presence without triggering local idle scale-in', async t => {
     const { mesh, calls } = await setup(t);
-    const socket = { readyState: 1, serverId: 'platform', organization_id: 'tenant', send() {} };
+    const socket = { readyState: 1, serverId: 'platform', organizationId: 'tenant', send() {} };
     mesh.addOrganizationSocket('tenant', socket);
     mesh.removeSocketFromAllOrgServers(socket);
     await setImmediate();
@@ -179,7 +179,7 @@ test('closing an organization uses socket closure without sending a removal mess
     const order = [];
     mesh.addOrganizationSocket('tenant', { readyState: 1,
         send: body => order.push(JSON.parse(body).method), close: () => order.push('close') });
-    server.emit('orgDisconnected', { organization_id: 'tenant' });
+    server.emit('orgDisconnected', { organizationId: 'tenant' });
     assert.deepEqual(order, ['close']);
 });
 
@@ -243,11 +243,11 @@ test('forced tenant disconnection emits once and reaches IPC without Socket Serv
     const listener = (id, details) => { if (id === 'other') local.push(details); };
     process.on('orgDisconnected', listener);
     t.after(() => process.removeListener('orgDisconnected', listener));
-    server.on('orgConnected', ({ organization_id }) => transitions.push(['connected', organization_id]));
-    server.on('orgDisconnected', ({ organization_id }) => transitions.push(['disconnected', organization_id]));
+    server.on('orgConnected', ({ organizationId }) => transitions.push(['connected', organizationId]));
+    server.on('orgDisconnected', ({ organizationId }) => transitions.push(['disconnected', organizationId]));
     server.send = () => assert.fail('Socket Server must not send presence reports');
     const socket = Object.assign(new EventEmitter(), {
-        id: 'other-socket', clientId: 'other-client', organization_id: 'other', host: 'other.test',
+        id: 'other-socket', clientId: 'other-client', organizationId: 'other', host: 'other.test',
         readyState: 1, send() {}, terminate() {}
     });
     managers[0].add(socket);

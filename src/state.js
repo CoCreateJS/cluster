@@ -90,10 +90,10 @@ export async function loadStateConfig() {
     const sysConfig = await config.get('stateManager') || await config.get('state');
 
     let dbConfig = null;
-    if (server && server.organization_id) {
+    if (server && server.organizationId) {
         dbConfig = await config.query({
             type: 'state',
-            organization_id: server.organization_id,
+            organizationId: server.organizationId,
             server: server.host,
             cluster: server.cluster_id,
             worker: server.workerId
@@ -203,7 +203,7 @@ export function getServerObject(data = {}) {
         },
         upsert: true,
         broadcast: true,
-        organization_id: server.organization_id,
+        organizationId: server.organizationId,
         host: server.host
     };
 }
@@ -229,7 +229,7 @@ async function persistLifecycle(payload, attempts = 5) {
                     void Promise.resolve().then(() => server.send({ ...response, method: 'db.object.update' }))
                         .catch(error => console.error('[@cocreate/cluster] Unable to broadcast server state:', error.message));
                 }
-                if (server.manager?.organization_id) {
+                if (server.manager?.organizationId) {
                     try {
                         const { uuid, ...object } = payload.object;
                         await server.manager.send({
@@ -269,7 +269,7 @@ export async function save(overrideStatus) {
             method: 'db.object.read',
             array: 'servers',
             filter: { query: serverQuery(server.id), limit: 1 },
-            organization_id: server.organization_id,
+            organizationId: server.organizationId,
             host: server.host
         });
         if (current.success === false || !Array.isArray(current.object) ||

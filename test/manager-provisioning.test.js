@@ -13,7 +13,7 @@ const clone = value => structuredClone(value);
 
 async function setup(t, options = {}) {
     const cluster = {
-        _id: clusterId, name: 'Production', manager: { organization_id: platform, host: 'platform.test', for: tenant }, type: 'organization', host: 'tenant.test',
+        _id: clusterId, name: 'Production', manager: { organizationId: platform, host: 'platform.test', for: tenant }, type: 'organization', host: 'tenant.test',
         deployment: { cloud: 'cloud-api', region: 'example-region', type: 'suitable' }, storage: 'storage-api',
         binaryUrl: 'https://example.test/runtime.tar.gz', ...options.cluster
     };
@@ -24,7 +24,7 @@ async function setup(t, options = {}) {
         ? { enabled: options.enabled ?? true }
         : { 'clouds.aws': { regions: [{ region: 'example-region' }], instances: [
             { name: 'too-small', vCPU: 1, memoryGb: 1, default: true }, { name: 'suitable', vCPU: 2, memoryGb: 2 }
-        ] }, startupScript: { $concat: [['#!/bin/bash\n# org=', '$payload.organization_id', '\n# storage=', '$storageBase64', '\n# config=', '$bootstrapConfigBase64', '\n']] } });
+        ] }, startupScript: { $concat: [['#!/bin/bash\n# org=', '$payload.organizationId', '\n# storage=', '$storageBase64', '\n# config=', '$bootstrapConfigBase64', '\n']] } });
     const tenantRecords = new Map();
     function update(target, object) {
         const value = target.get(object._id) || {};
@@ -38,20 +38,20 @@ async function setup(t, options = {}) {
         return value;
     }
     const server = {
-        id: '000000000000000000000001', isPrimary: true, organization_id: platform, host: 'platform.test',
+        id: '000000000000000000000001', isPrimary: true, organizationId: platform, host: 'platform.test',
         authorize: { ...Authorize, check: async () => options.authorized !== false },
         db: { getOrganization: async () => ({ uuid: platform }), execute: async request => {
             requests.push(clone(request));
             if (request.method === 'db.object.delete') {
-                const records = request.organization_id === tenant ? tenantRecords : inventory;
+                const records = request.organizationId === tenant ? tenantRecords : inventory;
                 for (const record of request.object) records.delete(record._id);
                 return { object: [] };
             }
-            if (request.organization_id === tenant) {
+            if (request.organizationId === tenant) {
                 if (options.failProjection || (options.failFinalProjection && request.object['deployment.id'])) return { error: ['projection failed'] };
                 return { object: [clone(update(tenantRecords, request.object))] };
             }
-            assert.equal(request.organization_id, platform);
+            assert.equal(request.organizationId, platform);
             const query = request.filter?.query;
             if (request.method === 'db.object.read') {
                 if (request.array === 'organizations') return { object: [{ _id: tenant, cluster_id: clusterId, bootstrapStorage: {
@@ -59,12 +59,12 @@ async function setup(t, options = {}) {
                 } }] };
                 if (request.array === 'clusters') {
                     if (query._id) assert.equal(query._id, clusterId);
-                    else assert.deepEqual(query, { type: 'organization', 'manager.for': tenant, 'manager.organization_id': platform });
+                    else assert.deepEqual(query, { type: 'organization', 'manager.for': tenant, 'manager.organizationId': platform });
                     assert.equal(query.type, 'organization');
                     return { object: options.foreignCluster ? [] : [cluster] };
                 }
                 if (request.array === 'keys') {
-                    assert.equal(query.tenant_organization_id, tenant);
+                    assert.equal(query.tenant_organizationId, tenant);
                     return { object: options.missingManagementKey ? [] : [{ key: 'test-only-management-key' }] };
                 }
                 if (request.array === 'apis') {
@@ -82,7 +82,7 @@ async function setup(t, options = {}) {
         } },
         workflow: { execute: async envelope => {
             calls.push(clone(envelope));
-            assert.equal(envelope.organization_id, platform);
+            assert.equal(envelope.organizationId, platform);
             const input = envelope['create-organization-server'][0];
             assert.ok(!JSON.stringify(input).includes('platform-secret-must-stay-here'));
             assert.ok(tenantRecords.has(input.server._id), 'Tenant inventory exists before VM boot');
@@ -91,14 +91,14 @@ async function setup(t, options = {}) {
             tenantRecord.primary.status = 'running'; // Simulate startup racing the provider response.
             tenantRecord.ip = '203.0.113.10';
             const patch = { _id: input.server._id, status: 'starting', 'deployment.id': 'instance-1' };
-            await server.db.execute({ method: 'db.object.update', array: 'servers', organization_id: platform, host: server.host, object: patch });
+            await server.db.execute({ method: 'db.object.update', array: 'servers', organizationId: platform, host: server.host, object: patch });
             return { 'create-organization-server': [{ patch, server: clone(inventory.get(patch._id)) }] };
         } }
     };
     const api = await initApi(server);
     server.api = { ...api, send: async request => {
         calls.push(clone(request));
-        assert.equal(request.organization_id, platform);
+        assert.equal(request.organizationId, platform);
         assert.equal(request.host, 'platform.test');
         assert.equal(inventory.get(request.data.server_id).primary.status, 'terminating');
         assert.equal(tenantRecords.get(request.data.server_id).primary.status, 'terminating');
@@ -121,7 +121,7 @@ async function managedRequest(handler, input) {
 
 const scalingRequest = endpoint => ({
     api: 'platform-cloud', endpoint, method: 'post', region: 'example-region',
-    organization_id: tenant, host: 'tenant.test',
+    organizationId: tenant, host: 'tenant.test',
     data: { cluster_id: clusterId, server_id: 'dddddddddddddddddddddddd',
         cloud: 'cloud-api', type: 'too-small', region: 'example-region', id: 'instance-1', name: 'scale-out' }
 });
@@ -142,17 +142,17 @@ test('managed scale-out reuses creation with selected placement and tenant boots
     }
     assert.deepEqual(cluster, savedCluster, 'scaling leaves the stored initial deployment unchanged');
     const workflow = calls[0];
-    assert.equal(workflow.organization_id, platform);
+    assert.equal(workflow.organizationId, platform);
     const script = JSON.parse(workflow['create-organization-server'][0].startupScript).$concat[0][0];
     const bootstrap = JSON.parse(Buffer.from(script.match(/# config=(.*)/)[1], 'base64'));
-    assert.equal(bootstrap.organization_id, tenant);
+    assert.equal(bootstrap.organizationId, tenant);
     assert.equal(bootstrap.server_id, id);
     assert.equal(bootstrap.cluster_id, clusterId);
     assert.equal(bootstrap.storage.connectionString, 'mongodb://tenant-only.test');
     assert.deepEqual(requests[0].filter.query, {
-        _id: clusterId, type: 'organization', 'manager.organization_id': platform
+        _id: clusterId, type: 'organization', 'manager.organizationId': platform
     });
-    assert.ok(requests.filter(request => request.method === 'db.object.read').every(request => request.organization_id === platform));
+    assert.ok(requests.filter(request => request.method === 'db.object.read').every(request => request.organizationId === platform));
 });
 
 test('manager authorizes before reading cluster metadata or performing managed work', async t => {
@@ -219,7 +219,7 @@ test('createServer uses the supplied cluster and mirrors tenant bootstrap and pr
     const input = calls[0]['create-organization-server'][0];
     const script = JSON.parse(input.startupScript).$concat[0][0];
     const bootstrap = JSON.parse(Buffer.from(script.match(/# config=(.*)/)[1], 'base64'));
-    assert.equal(bootstrap.organization_id, tenant);
+    assert.equal(bootstrap.organizationId, tenant);
     assert.equal(bootstrap.cluster_id, clusterId);
     assert.equal(bootstrap.storage.connectionString, 'mongodb://tenant-only.test');
     assert.equal(bootstrap.apikey, undefined);
@@ -228,7 +228,7 @@ test('createServer uses the supplied cluster and mirrors tenant bootstrap and pr
     assert.equal(tenantRecords.get(input.server._id).deployment.id, 'instance-1');
     assert.equal(tenantRecords.get(input.server._id).primary.status, 'running');
     assert.deepEqual(tenantRecords.get(input.server._id).manager, {
-        organization_id: platform, host: 'platform.test', apiKey: 'test-only-management-key'
+        organizationId: platform, host: 'platform.test', apiKey: 'test-only-management-key'
     });
     assert.equal(JSON.stringify(calls).includes('test-only-management-key'), false);
     assert.equal(requests.some(request => request.array === 'clusters'), false, 'supplied cluster is reused');
@@ -277,7 +277,7 @@ for (const option of ['failProvider', 'failProjection', 'failFinalProjection', '
 test('Manager exposes its activation settings without serializing them', async t => {
     const { handler, requests } = await setup(t, { enabled: false });
     assert.equal(handler.config.enabled, false);
-    assert.deepEqual(Object.keys(handler), ['organization_id', 'host', 'apiKey']);
+    assert.deepEqual(Object.keys(handler), ['organizationId', 'host', 'apiKey']);
     assert.deepEqual(requests, []);
 });
 

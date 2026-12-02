@@ -159,7 +159,7 @@ export async function resolveOrganizationForHost(server, host) {
         } else if (Array.isArray(organization)) {
             organization = organization[0];
         }
-        return organization?.uuid ? { host, organization_id: String(organization.uuid) } : null;
+        return organization?.uuid ? { host, organizationId: String(organization.uuid) } : null;
     } catch (error) {
         console.error('[@cocreate/cluster] Failed to resolve organization for TCP affinity:', error.message);
         return null;
@@ -180,7 +180,7 @@ function resolveTcpConfig(server, staticConfig) {
     const config = dotNotationToObject(structuredClone(staticConfig), { ...DEFAULT_TCP_CONFIG });
     return Config.query({
         type: 'tcp',
-        organization_id: server.organization_id,
+        organizationId: server.organizationId,
         server: server.host,
         cluster: server.cluster_id,
         worker: server.workerId
@@ -192,7 +192,7 @@ async function loadPeers(server, filter) {
         method: 'db.object.read',
         array: 'servers',
         filter,
-        organization_id: server.organization_id,
+        organizationId: server.organizationId,
         host: server.host
     });
     const peers = response?.object;

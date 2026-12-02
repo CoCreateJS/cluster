@@ -133,13 +133,13 @@ over `server.fetch`; manager credentials are not read from or persisted to the
 servers collection.
 
 ```js
-if (server.manager?.organization_id) {
+if (server.manager?.organizationId) {
     await server.manager.send(existingEnvelope);
 }
 ```
 
 `send` POSTs the envelope to `https://<manager.host>/`, with the credential in the
-Authorization Bearer header. It stamps `organization_id` with the platform ID
+Authorization Bearer header. It stamps `organizationId` with the platform ID
 and `managedOrganization` with the sending server's tenant organization ID,
 overriding caller-supplied values directly on the disposable payload. The body API
 key is removed; transport routing fields remain intact. The destination URL supplies
@@ -180,7 +180,7 @@ handler, and trusted custom `server.routes` run before the default dispatch.
 Send `Content-Type: application/json` and authenticate with a session Bearer token,
 the `token` cookie, or an API key in `X-API-Key` (an API key may also use Bearer).
 The transport resolves the organization from the host, verifies session tokens,
-overwrites `user_id` with the authenticated identity, and removes `user_id` when
+overwrites `userId` with the authenticated identity, and removes `userId` when
 the session is absent or invalid. Authorization then evaluates the trusted user,
 API key, and configured default permissions. Caller-supplied organization and host
 scope are not trusted. The authorized, sanitized envelope is used for dispatch.
@@ -572,7 +572,7 @@ Broadcasting is opt-in: set `broadcast: true` only when a message should reach
 all eligible targets. An explicit `worker` target takes precedence over
 broadcast worker selection.
 
-Messages carrying `organization_id` are routed only to workers currently serving
+Messages carrying `organizationId` are routed only to workers currently serving
 that organization and through mesh sockets connected on that organization's URL
 path. The field is a routing scope, not a request to broadcast. IPC owns the local
 organization-to-worker map. The originating `workerId` and `serverId` are retained

@@ -23,7 +23,7 @@ function setup(t, count = 2) {
     });
     const server = {
         id: 'node-1', ip: '192.0.2.1', deployment: { region: 'example', location: { country: 'US' }, cloud: 'cloud-api', dns: [] },
-        manager: { organization_id: 'parent', host: 'parent.test', apiKey: 'test-only' },
+        manager: { organizationId: 'parent', host: 'parent.test', apiKey: 'test-only' },
         state: {
             evaluatePrimaryFallback: () => calls.push('fallback'),
             save: async status => calls.push(status), getServerObject: object => object

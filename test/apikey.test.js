@@ -7,7 +7,7 @@ import ApiKey from '../src/apikey.js';
 function setup(options = {}) {
     config.clear();
     const state = {
-        global: { organization_id: 'node-org', storage: { name: 'primary', provider: 'custom' }, unrelated: 'preserve' },
+        global: { organizationId: 'node-org', storage: { name: 'primary', provider: 'custom' }, unrelated: 'preserve' },
         env: {}, writes: [], requests: []
     };
     registerAdapter({
@@ -24,7 +24,7 @@ function setup(options = {}) {
     });
     const server = {
         isPrimary: options.isPrimary ?? true,
-        organization_id: 'node-org', host: 'node.example.com',
+        organizationId: 'node-org', host: 'node.example.com',
         db: { execute: async request => {
             state.requests.push(request);
             if (options.throwRead) throw new Error('Sensitive provider diagnostics must not be forwarded');
@@ -40,7 +40,7 @@ test('primary fetches its own organization key and persists it through real Conf
     assert.equal(result, undefined, 'Do not return the credential to callers');
     assert.equal(state.requests.length, 1);
     assert.deepEqual(state.requests[0], {
-        method: 'db.object.read', organization_id: 'node-org', host: 'node.example.com', array: 'keys',
+        method: 'db.object.read', organizationId: 'node-org', host: 'node.example.com', array: 'keys',
         filter: {
             query: { type: 'key', admin: { $in: [true, 'true', 1, '1'] } },
             key: { key: 1 }, sort: { _id: 1 }, limit: 1
@@ -49,7 +49,7 @@ test('primary fetches its own organization key and persists it through real Conf
     assert.equal(config.get('apikey'), 'test-only-upload-key');
     assert.equal(state.env.apikey, 'test-only-upload-key');
     assert.deepEqual(state.global, {
-        organization_id: 'node-org', storage: { name: 'primary', provider: 'custom' },
+        organizationId: 'node-org', storage: { name: 'primary', provider: 'custom' },
         unrelated: 'preserve', apikey: 'test-only-upload-key'
     });
     config.clear();

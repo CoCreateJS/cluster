@@ -137,12 +137,12 @@ export class CoCreateServer {
         this.state = await State.init(this);
 
         const config = await Config.prompt({
-            'organization_id': '',
+            'organizationId': '',
             'host': '',
             'server_id': ''
         });
 
-        this.organization_id = this.uuid || config.organization_id || null;
+        this.organizationId = this.uuid || config.organizationId || null;
         this.host = config.host || null;
 
         if (this.isPrimary) {
@@ -163,7 +163,7 @@ export class CoCreateServer {
             const response = await this.db.execute({
                 method: 'db.object.read', array: 'servers',
                 filter: { query: serverQuery(this.id), limit: 1 },
-                organization_id: this.organization_id, host: this.host
+                organizationId: this.organizationId, host: this.host
             });
             if (!response || response.success === false ||
                 (Array.isArray(response.error) ? response.error.length : response.error) ||

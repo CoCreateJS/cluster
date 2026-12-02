@@ -30,7 +30,7 @@ async function setup(t, options = {}) {
     t.mock.method(console, 'error', (...args) => logs.push(args));
     const records = new Map([[serverId, { _id: serverId, primary: { status: 'provisioning' } }]]);
     const server = {
-        organization_id: 'platform', host: 'platform.test',
+        organizationId: 'platform', host: 'platform.test',
         authorize: { ...Authorize, check: async () => true },
         db: { getOrganization: async () => ({ uuid: 'platform' }),
             execute: async request => {

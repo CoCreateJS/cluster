@@ -10,7 +10,7 @@ export async function init(server) {
     const repositories = [];
     if (server.cluster_id) {
         const result = await server.db.execute({
-            method: 'db.object.read', array: 'clusters', organization_id: server.organization_id, host: server.host,
+            method: 'db.object.read', array: 'clusters', organizationId: server.organizationId, host: server.host,
             filter: { query: documentSelector(server.cluster_id), key: { repositories: 1 }, limit: 1 }
         });
         const errors = Array.isArray(result?.error) ? result.error.length : result?.error;
@@ -37,7 +37,7 @@ export async function init(server) {
     const primary = repositories.find(entry => entry.enabled !== false && entry.checkout.workspace);
     if (primary) {
         process.env.SERVER_REPOSITORY_ROOT = primary.checkout.workspace;
-        process.env.SERVER_REPOSITORY_ORGANIZATION_ID = server.organization_id;
+        process.env.SERVER_REPOSITORY_ORGANIZATION_ID = server.organizationId;
     } else {
         delete process.env.SERVER_REPOSITORY_ROOT;
         delete process.env.SERVER_REPOSITORY_ORGANIZATION_ID;

@@ -9,16 +9,16 @@ function setup({ records = [], response, pendingRead } = {}) {
     const mesh = new ServerMesh();
     const calls = [], reads = [], connections = [], announcements = [];
     mesh.server = {
-        isPrimary: true, id: 'platform-node', organization_id: 'platform', host: 'platform.test',
+        isPrimary: true, id: 'platform-node', organizationId: 'platform', host: 'platform.test',
         manager: { startCluster: id => { calls.push(id); } },
         db: { execute: async request => {
             reads.push(request);
             assert.equal(request.array, 'servers');
-            assert.equal(request.organization_id, 'platform');
+            assert.equal(request.organizationId, 'platform');
             assert.equal(request.host, 'platform.test');
             assert.deepEqual(request.filter.query, {
                 _id: { $lt: 'platform-node' }, 'primary.status': 'running',
-                ...(request.filter.query.tenant_organization_id && { tenant_organization_id: tenant })
+                ...(request.filter.query.tenant_organizationId && { tenant_organizationId: tenant })
             });
             return pendingRead || response || { object: records };
         } }
@@ -114,7 +114,7 @@ test('own-organization activation discovers and connects control peers without r
     await flush();
     assert.deepEqual(calls, []);
     assert.equal(reads.length, 1);
-    assert.equal(reads[0].filter.query.tenant_organization_id, undefined);
+    assert.equal(reads[0].filter.query.tenant_organizationId, undefined);
     assert.deepEqual(connections, [[peer, 1, undefined]]);
 });
 

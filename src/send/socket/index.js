@@ -37,24 +37,24 @@ export class ServerMesh extends EventEmitter {
         this.outboundManager = new ServerMeshOutbound(this);
 
         // Shared Connection & Multi-tenant Routing Tables
-        this.activeConnections = new Map(); // organization_id/serverId -> Network Socket
+        this.activeConnections = new Map(); // organizationId/serverId -> Network Socket
         this.controlSockets = [];
         this.pendingPeerFailures = new Map(); // retained until the workflow confirms persistence
         this.messageQueues = new Map(); // transport scope/server ID -> encoded FIFO
-        this.organizations = new Map();     // organization_id -> Network Socket[]
-        this.awareness = new Map(); // organization_id -> reference UUID -> peer server IDs
+        this.organizations = new Map();     // organizationId -> Network Socket[]
+        this.awareness = new Map(); // organizationId -> reference UUID -> peer server IDs
 
         this.isClosed = false;
         this.handleServerEvent = this.handleServerEvent.bind(this);
     }
 
-    addOrganizationSocket(organization_id, ws) {
-        if (!organization_id || !ws) return;
-        ws.organization_id = organization_id;
-        if (!this.organizations.has(organization_id)) {
-            this.organizations.set(organization_id, []);
+    addOrganizationSocket(organizationId, ws) {
+        if (!organizationId || !ws) return;
+        ws.organizationId = organizationId;
+        if (!this.organizations.has(organizationId)) {
+            this.organizations.set(organizationId, []);
         }
-        const sockets = this.organizations.get(organization_id);
+        const sockets = this.organizations.get(organizationId);
         if (!sockets.includes(ws)) {
             sockets.push(ws);
         }
@@ -66,20 +66,20 @@ export class ServerMesh extends EventEmitter {
         this.controlSockets.push(ws);
     }
 
-    openOrganization(organization_id) {
-        if (!organization_id || !this.server?.isPrimary) return;
-        if (!this.organizations.has(organization_id)) {
-            this.organizations.set(organization_id, []);
+    openOrganization(organizationId) {
+        if (!organizationId || !this.server?.isPrimary) return;
+        if (!this.organizations.has(organizationId)) {
+            this.organizations.set(organizationId, []);
         }
-        this.outboundManager.getServers(organization_id);
-        this.announceOrganization(organization_id);
+        this.outboundManager.getServers(organizationId);
+        this.announceOrganization(organizationId);
     }
 
-    announceOrganization(organization_id, socket) {
+    announceOrganization(organizationId, socket) {
         const controlSockets = socket ? [socket] : this.controlSockets;
         this.socketSend(controlSockets, {
             method: 'orgRegistered',
-            organization_id,
+            organizationId,
             serverId: this.server.id
         });
     }
@@ -88,27 +88,27 @@ export class ServerMesh extends EventEmitter {
         if (!socket.isControlSocket || !socket.serverId || socket.peerDisconnectEmitted) return;
         if (this.controlSockets.some(peer => peer !== socket && peer.serverId === socket.serverId && peer.readyState === 1)) return;
         socket.peerDisconnectEmitted = true;
-        for (const organization_id of [...this.awareness.keys()]) {
-            removeAwareness(this.awareness, organization_id, socket.serverId);
+        for (const organizationId of [...this.awareness.keys()]) {
+            removeAwareness(this.awareness, organizationId, socket.serverId);
         }
         this.emit('peerDisconnected', { nodeId: socket.serverId });
     }
 
     syncOrganizations(socket) {
         if (socket.serverId) this.emit('peerConnected', { nodeId: socket.serverId });
-        for (const organization_id of this.organizations.keys()) {
-            this.announceOrganization(organization_id, socket);
+        for (const organizationId of this.organizations.keys()) {
+            this.announceOrganization(organizationId, socket);
         }
     }
 
-    closeOrganization(organization_id) {
-        if (!organization_id || !this.server?.isPrimary) return;
-        this.outboundManager.closeOrganization(organization_id);
-        this.inboundManager.closeOrganization(organization_id);
-        clearAwareness(this.awareness, organization_id);
-        const sockets = this.organizations.get(organization_id);
+    closeOrganization(organizationId) {
+        if (!organizationId || !this.server?.isPrimary) return;
+        this.outboundManager.closeOrganization(organizationId);
+        this.inboundManager.closeOrganization(organizationId);
+        clearAwareness(this.awareness, organizationId);
+        const sockets = this.organizations.get(organizationId);
         if (!sockets) return;
-        this.organizations.delete(organization_id);
+        this.organizations.delete(organizationId);
         for (const ws of sockets) {
             if (ws.isControlSocket) continue;
             this.discardMessageQueue(ws, 'organization closed');
@@ -173,12 +173,12 @@ export class ServerMesh extends EventEmitter {
             this.send(payload);
         });
 
-        this.server.on('orgConnected', ({ organization_id }) => {
-            this.openOrganization(organization_id);
+        this.server.on('orgConnected', ({ organizationId }) => {
+            this.openOrganization(organizationId);
         });
 
-        this.server.on('orgDisconnected', ({ organization_id }) => {
-            this.closeOrganization(organization_id);
+        this.server.on('orgDisconnected', ({ organizationId }) => {
+            this.closeOrganization(organizationId);
         });
 
         // Register protocol routing logic
@@ -202,13 +202,13 @@ export class ServerMesh extends EventEmitter {
             this.send(dataToTransmit);
         } 
         else if (method === 'mesh.orgData') {
-            const { organization_id, data } = payload;
+            const { organizationId, data } = payload;
             // Relay to network peer sockets subscribed to tenant
-            const targetSockets = this.organizations.get(organization_id);
+            const targetSockets = this.organizations.get(organizationId);
             if (targetSockets && targetSockets.size > 0) {
                 this.socketSend(Array.from(targetSockets), {
                     method: 'mesh.orgData',
-                    organization_id,
+                    organizationId,
                     data
                 });
             }
@@ -237,22 +237,22 @@ export class ServerMesh extends EventEmitter {
     setupProtocolListeners() {
         this.on('mesh.orgAdded', (message, ws) => {
             if (!ws) return;
-            const organization_id = message.organization_id;
+            const organizationId = message.organizationId;
             const ip = ws.remoteAddress || ws._socket?.remoteAddress;
             const peerId = message.serverId || message.senderId || ip;
 
-            this.addOrganizationSocket(organization_id, ws);
-            console.log(`[@cocreate/server-mesh] Peer ${peerId} registered subscription for org "${organization_id}"`);
+            this.addOrganizationSocket(organizationId, ws);
+            console.log(`[@cocreate/server-mesh] Peer ${peerId} registered subscription for org "${organizationId}"`);
         });
 
         this.on('mesh.orgData', (message) => {
-            const { organization_id, data } = message;
-            if (!this.server || !organization_id || !data) return;
+            const { organizationId, data } = message;
+            if (!this.server || !organizationId || !data) return;
 
             const payload = data;
             this.server.send({
                 ...payload,
-                organization_id,
+                organizationId,
                 primary: false,
                 status: 'received'
             });
@@ -325,9 +325,9 @@ export class ServerMesh extends EventEmitter {
         const method = message.method;
         if (!method) return;
 
-        if (message.organization_id && Array.isArray(message.awareness) &&
+        if (message.organizationId && Array.isArray(message.awareness) &&
             /\.(create|read|update|delete)$/.test(method) && ws.serverId) {
-            addAwareness(this.awareness, message.organization_id, message.awareness, ws.serverId);
+            addAwareness(this.awareness, message.organizationId, message.awareness, ws.serverId);
         }
 
         if (method === 'orgRegistered') {
@@ -348,7 +348,7 @@ export class ServerMesh extends EventEmitter {
             }
 
             this.emit(targetMethod, ipcPayload, ws);
-        } else if (message.organization_id) {
+        } else if (message.organizationId) {
             this.server.send({
                 ...message,
                 primary: false,
@@ -360,8 +360,8 @@ export class ServerMesh extends EventEmitter {
     }
 
     handleOrganizationRegistration(message, ws) {
-        const organization_id = message.organization_id;
-        if (!organization_id || !this.organizations.has(organization_id)) return;
+        const organizationId = message.organizationId;
+        if (!organizationId || !this.organizations.has(organizationId)) return;
 
         const remoteServerId = message.serverId || ws.serverId;
         if (!remoteServerId || remoteServerId === this.server.id) return;
@@ -369,7 +369,7 @@ export class ServerMesh extends EventEmitter {
         if (message.response !== true) {
             this.socketSend(ws, {
                 method: 'orgRegistered',
-                organization_id,
+                organizationId,
                 serverId: this.server.id,
                 response: true
             });
@@ -379,7 +379,7 @@ export class ServerMesh extends EventEmitter {
         this.outboundManager.connectPeer({
             server_id: remoteServerId,
             ip: ws.remoteAddress
-        }, this.outboundManager.peers.length, organization_id);
+        }, this.outboundManager.peers.length, organizationId);
     }
 
     /**
@@ -410,12 +410,12 @@ export class ServerMesh extends EventEmitter {
             }
         } else {
             const serverTargets = payload.server ?? payload.servers;
-            const availableSockets = payload.organization_id
-                ? this.organizations.get(payload.organization_id) || []
+            const availableSockets = payload.organizationId
+                ? this.organizations.get(payload.organizationId) || []
                 : this.controlSockets;
-            const awarenessTargets = payload.organization_id && Array.isArray(payload.awareness) &&
+            const awarenessTargets = payload.organizationId && Array.isArray(payload.awareness) &&
                 /\.(create|update|delete)$/.test(payload.method)
-                ? getAwareness(this.awareness, payload.organization_id, payload.awareness) : undefined;
+                ? getAwareness(this.awareness, payload.organizationId, payload.awareness) : undefined;
             const targets = serverTargets === undefined
                 ? awarenessTargets
                     ? availableSockets.filter(socket => awarenessTargets.has(socket.serverId))
@@ -474,7 +474,7 @@ export class ServerMesh extends EventEmitter {
 
     messageQueueKey(socket) {
         if (!socket?.serverId) return undefined;
-        return JSON.stringify([socket.isControlSocket ? 'control' : socket.organization_id || 'control', socket.serverId]);
+        return JSON.stringify([socket.isControlSocket ? 'control' : socket.organizationId || 'control', socket.serverId]);
     }
 
     async flushMessageQueue(socket) {
@@ -504,7 +504,7 @@ export class ServerMesh extends EventEmitter {
             id: crypto.randomUUID(),
             serverId: socket.serverId,
             observerId: this.server.id,
-            peerOrganizationId: socket.isControlSocket ? null : socket.organization_id,
+            peerOrganizationId: socket.isControlSocket ? null : socket.organizationId,
             remoteAddress: socket.remoteAddress || null,
             retries: null,
             recoveryWaitMs: null,
@@ -528,7 +528,7 @@ export class ServerMesh extends EventEmitter {
             if (!this.server.workflow?.execute) throw new Error('Workflow service is unavailable.');
             const result = await this.server.workflow.execute({
                 method: 'workflow.peerUnavailable',
-                organization_id: this.server.organization_id,
+                organizationId: this.server.organizationId,
                 host: this.server.host,
                 peerUnavailable: [{ ...structuredClone(report),
                     peerReachable: [...this.activeConnections.values()].some(peer => peer.serverId === report.serverId && peer.readyState === 1)
@@ -555,7 +555,7 @@ export class ServerMesh extends EventEmitter {
         this.messageQueues.delete(key);
         if (queue?.length) {
             console.warn('[@cocreate/server-mesh] Discarded pending messages:', {
-                serverId: socket.serverId, organization_id: socket.isControlSocket ? undefined : socket.organization_id,
+                serverId: socket.serverId, organizationId: socket.isControlSocket ? undefined : socket.organizationId,
                 length: queue.length, reason
             });
         }
@@ -583,7 +583,7 @@ export class ServerMesh extends EventEmitter {
             if (index !== -1 && !sockets.some(peer => peer.serverId === ws.serverId && peer.readyState === 1)) {
                 removeAwareness(this.awareness, orgId, ws.serverId);
             }
-            if ((index !== -1 || orgId === ws.organization_id) && sockets.length === 0 &&
+            if ((index !== -1 || orgId === ws.organizationId) && sockets.length === 0 &&
                 !this.server?.organizationWorkers?.has(orgId) &&
                 ![...this.outboundManager.retryTimers.keys()].some(key => key.startsWith(`${orgId}:`)) &&
                 ![...this.inboundManager.reconnectTimers.keys()].some(key => key.startsWith(`${orgId}:`))) {

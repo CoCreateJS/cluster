@@ -18,7 +18,7 @@ async function setup(t) {
     t.mock.method(process, 'exit', code => order.push(`exit:${code}`));
     const stateModule = await import(`../src/state.js?worker-test=${++moduleId}`);
     const server = {
-        isPrimary: false, workerId: 1, organization_id: 'platform',
+        isPrimary: false, workerId: 1, organizationId: 'platform',
         on: (name, listener) => events.set(name, listener),
         closeEdgeListeners: () => order.push('cordon'),
         socket: { destroyAll: () => order.push('drain') },

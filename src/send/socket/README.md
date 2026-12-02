@@ -46,7 +46,7 @@ IPC handles local worker routing. Server mesh handles only connections and messa
 - **Connection Recovery:** Unexpected network disconnects retry automatically; intentional organization shutdowns do not reconnect.
 - **Reconnect Message Queue:** Messages for known peers that are connecting or disconnected remain in a primary-process memory FIFO keyed by transport scope and stable server ID. Replacement sockets flush pending messages in order. Intentional closure (code 1000), organization closure, and Mesh shutdown discard the affected queues. Retry exhaustion or inbound recovery expiry instead snapshots the queue, emits `peerUnavailable` on the server, and directly calls `server.workflow.execute()` for `workflow.peerUnavailable`. No listener is registered for this event. Discards log the peer, queue length, and reason. Queues are not persisted across process restarts and do not provide remote processing acknowledgments; a successful socket send removes the message from the queue. Unknown peers with no routing reference are not queued.
 - **Cluster IPC Integration:** Transparently bridges Node.js Primary and Worker processes while extending communication across distributed servers.
-- **Control and Organization Sockets:** Uses pathless sockets for server control and `/<organization_id>` sockets for organization traffic.
+- **Control and Organization Sockets:** Uses pathless sockets for server control and `/<organizationId>` sockets for organization traffic.
 
 ---
 
@@ -178,7 +178,7 @@ ServerMesh.on("cache.flush", (message) => {
 | --- | --- | --- |
 | Single Server | `{ server: "srv1" }` | Routes over the specified server's control or organization socket. |
 | Multiple Servers | `{ server: ["srv1","srv2"] }` | Sends to every listed server. |
-| Organization | `{ organization_id: "org1" }` | Uses only sockets in that organization's array. |
+| Organization | `{ organizationId: "org1" }` | Uses only sockets in that organization's array. |
 | Worker | `{ server: "srv1", worker: 2 }` | IPC targets a worker on the selected server. |
 | Local Workers | `{ worker: [1,3] }` | IPC sends only to the selected local workers. |
 | Broadcast | `{ broadcast: true }` | Delivers to every connected server and local worker. |
@@ -188,7 +188,7 @@ ServerMesh.on("cache.flush", (message) => {
 ## Tenant-Aware Routing Protocols
 
 IPC maintains each server's organization-to-worker map. Mesh creates a separate
-peer socket for each active organization, using `/<organization_id>` as the path.
+peer socket for each active organization, using `/<organizationId>` as the path.
 
 ```text
 Client Connect
@@ -218,7 +218,7 @@ Close Organization Mesh Sockets
 | --- | --- |
 | `orgConnected` | A worker reports its first local connection. IPC adds its worker mapping and emits the same event on the primary only when the organization gains its first worker. Mesh and AutoScaler listen independently. |
 | `orgDisconnected` | A worker reports its local departure. IPC removes that worker's organization mapping and emits the same event on the primary only when the final worker leaves. Mesh and AutoScaler listen independently. |
-| `organizationPeers` | After a successful peer lookup, Mesh emits `{ organization_id, peers }` on the primary server emitter. Interested components decide how to use the result; AutoScaler handles an empty list on the enabled platform primary. |
+| `organizationPeers` | After a successful peer lookup, Mesh emits `{ organizationId, peers }` on the primary server emitter. Interested components decide how to use the result; AutoScaler handles an empty list on the enabled platform primary. |
 
 The first local worker creates an empty entry in `mesh.organizations` and sends
 `orgRegistered` over every pathless control socket. A peer responds only when
@@ -227,14 +227,14 @@ with the higher `serverId` then creates one organization socket to the lower-ID
 server, preventing duplicate connections.
 
 Socket Server emits `orgConnected` and `orgDisconnected` on `process`, with
-`(organization_id, details)` arguments. It does not send presence reports
+`(organizationId, details)` arguments. It does not send presence reports
 through `server.send()` itself. IPC listens to those process events and owns
 the upward transport; when the primary also serves clients, IPC updates its
 worker map directly. The details include the reporting worker ID.
 
 IPC emits the corresponding event on the primary server emitter only when
 that organization's worker set changes between empty and nonempty. These
-server events carry `{ organization_id }`; they are separate from the process
+server events carry `{ organizationId }`; they are separate from the process
 emitter and cannot be forwarded back into the worker-reporting path. Worker
 exits use the same last-worker transition logic.
 
@@ -273,7 +273,7 @@ the mesh selects remote servers from its organization membership map.
 Pathless `wss://ip` sockets form the server control and health channel and are
 stored separately. The platform becomes an active organization through the same
 `orgConnected` flow as every other organization and receives a distinct
-`wss://ip/<platform_organization_id>` socket once both peers report active clients.
+`wss://ip/<platform_organizationId>` socket once both peers report active clients.
 An intentional socket close finalizes its references immediately. Unexpected
 outbound closure retries up to ten times with 5–7 second delays and a five-second
 handshake timeout. A closed socket is replaced on recovery; exhaustion finalizes
@@ -305,8 +305,8 @@ await ServerMesh.init(server);
 
 ### `ServerMesh.send(payload)`
 
-Routes an inter-server payload. Without `organization_id`, it uses pathless
-control sockets. With `organization_id`, it uses only that organization's
+Routes an inter-server payload. Without `organizationId`, it uses pathless
+control sockets. With `organizationId`, it uses only that organization's
 socket array.
 
 ```javascript

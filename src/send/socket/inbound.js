@@ -52,9 +52,9 @@ export class ServerMeshInbound {
         this.reconnectTimers = new Map();
     }
 
-    closeOrganization(organization_id) {
+    closeOrganization(organizationId) {
         for (const [key, { timer, socket }] of this.reconnectTimers) {
-            if (!key.startsWith(`${organization_id}:`)) continue;
+            if (!key.startsWith(`${organizationId}:`)) continue;
             clearTimeout(timer);
             this.reconnectTimers.delete(key);
             this.mesh.discardMessageQueue(socket, 'organization closed');
@@ -155,12 +155,12 @@ export class ServerMeshInbound {
 
         this.meshWss.on('connection', (ws, req) => {
             const ip = req.socket.remoteAddress;
-            const organization_id = decodeURIComponent(
+            const organizationId = decodeURIComponent(
                 new URL(req.url, 'https://mesh.local').pathname.slice(1)
             );
             if (
-                organization_id &&
-                !this.mesh.organizations.has(organization_id)
+                organizationId &&
+                !this.mesh.organizations.has(organizationId)
             ) {
                 ws.close(1000);
                 return;
@@ -183,10 +183,10 @@ export class ServerMeshInbound {
             ws.isAlive = true;
             ws.remoteAddress = ip;
             ws.serverId = remoteServerId || ip;
-            if (!organization_id) {
+            if (!organizationId) {
                 this.mesh.addControlSocket(ws);
             } else {
-                this.mesh.addOrganizationSocket(organization_id, ws);
+                this.mesh.addOrganizationSocket(organizationId, ws);
             }
             ws.on('pong', () => { ws.isAlive = true; });
 
@@ -218,7 +218,7 @@ export class ServerMeshInbound {
                 console.error(`[@cocreate/server-mesh/inbound] Inbound socket error (${identifier}):`, err.message);
             });
 
-            const connectionKey = `${organization_id || 'control'}:${identifier}`;
+            const connectionKey = `${organizationId || 'control'}:${identifier}`;
             const pending = this.reconnectTimers.get(connectionKey);
             if (pending) {
                 clearTimeout(pending.timer);
@@ -226,7 +226,7 @@ export class ServerMeshInbound {
                 this.mesh.removeSocketFromAllOrgServers(pending.socket);
             }
             this.mesh.activeConnections.set(connectionKey, ws);
-            ws.isControlSocket = !organization_id;
+            ws.isControlSocket = !organizationId;
             this.mesh.flushMessageQueue(ws);
             if (ws.isControlSocket) this.mesh.syncOrganizations(ws);
         });

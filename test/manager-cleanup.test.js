@@ -17,7 +17,7 @@ async function setup(t, { authorized = true, failUpdate = false, failDelete = fa
     const record = { _id: id, cluster_id: 'cluster-1', host: 'tenant.test', primary: { status: 'running' } };
     const copies = new Map([['platform', structuredClone(record)], ['tenant', structuredClone(record)]]);
     const server = {
-        isPrimary: false, organization_id: 'platform', host: 'platform.test',
+        isPrimary: false, organizationId: 'platform', host: 'platform.test',
         authorize: { request: async request => authorized ? request : undefined },
         db: { getOrganization: async () => ({ uuid: 'platform' }),
             execute: async request => {
@@ -25,13 +25,13 @@ async function setup(t, { authorized = true, failUpdate = false, failDelete = fa
                 if (request.method === 'db.object.read') {
                     assert.equal(request.array, 'clusters', 'cleanup must not reread server status');
                     assert.deepEqual(request.filter.query, { _id: 'cluster-1', type: 'organization' });
-                    assert.equal(request.organization_id, 'platform');
-                    return { object: [{ _id: 'cluster-1', type: 'organization', name: 'Production', manager: { organization_id: 'platform', host: 'platform.test', for: 'tenant' }, host: 'tenant.test' }] };
+                    assert.equal(request.organizationId, 'platform');
+                    return { object: [{ _id: 'cluster-1', type: 'organization', name: 'Production', manager: { organizationId: 'platform', host: 'platform.test', for: 'tenant' }, host: 'tenant.test' }] };
                 }
                 if (request.method === 'db.object.delete') {
                     if (failDelete) return { error: ['Deletion unavailable'] };
-                    const record = copies.get(request.organization_id);
-                    copies.delete(request.organization_id);
+                    const record = copies.get(request.organizationId);
+                    copies.delete(request.organizationId);
                     return { object: record ? [record] : [] };
                 }
                 if (failUpdate) return { success: false, error: ['Write unavailable'] };
@@ -73,7 +73,7 @@ test('a persisted terminating update schedules both inventory deletions after ex
     await advance(t, 1);
     assert.equal(copies.size, 0);
     assert.deepEqual(calls.map(call => call.method), ['db.object.update', 'db.object.read', 'db.object.delete', 'db.object.delete']);
-    assert.deepEqual(calls.slice(-2).map(call => [call.organization_id, call.host]),
+    assert.deepEqual(calls.slice(-2).map(call => [call.organizationId, call.host]),
         [['tenant', 'tenant.test'], ['platform', 'platform.test']]);
 });
 
@@ -140,12 +140,12 @@ test('unsuccessful persistence does not schedule cleanup', async t => {
 test('Manager deletion is authorized, parent-scoped, idempotent and does not mirror back', async t => {
     const { server, copies, calls } = await setup(t);
     const request = { method: 'db.object.delete', array: 'servers', object: { _id: id },
-        organization_id: 'forged', host: 'forged.test', upsert: true };
+        organizationId: 'forged', host: 'forged.test', upsert: true };
     for (let attempt = 0; attempt < 2; attempt++) assert.equal((await post(server.manager, request)).status, 200);
     assert.equal(copies.has('tenant'), true);
     assert.equal(copies.has('platform'), false);
     assert.equal(calls.length, 2);
-    assert.ok(calls.every(call => call.organization_id === 'platform' && call.host === 'platform.test'));
+    assert.ok(calls.every(call => call.organizationId === 'platform' && call.host === 'platform.test'));
     assert.deepEqual(calls[0].object, [{ _id: id }]);
     assert.equal(calls[0].upsert, undefined);
     assert.equal((await post(server.manager, { ...request, array: 'clusters' })).status, 400);

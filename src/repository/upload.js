@@ -23,7 +23,7 @@ async function upload(workspace, { signal, timeoutMs }) {
 /** Publish one cluster repository once; the primary calls this after service readiness. */
 export async function publishRepository(server, entry, { signal, runUpload = upload } = {}) {
     if (entry.enabled === false || entry.initialUpload?.enabled !== true || entry.initialUpload.completed === true || !entry.checkout?.workspace) return { skipped: true };
-    const scope = { organization_id: server.organization_id, host: server.host };
+    const scope = { organizationId: server.organizationId, host: server.host };
     const send = request => server.db.execute({ ...request, ...scope });
     const readEntry = async () => {
         const response = await send({ method: 'db.object.read', array: 'clusters', filter: { query: { uuid: server.cluster_id }, key: { repositories: 1 }, limit: 1 } });
@@ -74,7 +74,7 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
         const saved = await send(request);
         if (failed(saved) || !saved.object?.length) throw new Error('Initial upload completed but its completion state was not persisted.');
         Object.assign(entry.initialUpload, { completed: true, completedAt: patch[`repositories.${index}.initialUpload.completedAt`] });
-        if (server.manager?.organization_id) {
+        if (server.manager?.organizationId) {
             try { await server.manager.send({ ...request, ...scope, method: 'db.object.update' }, { timeoutMs: 3000 }); }
             catch { console.error('[@cocreate/cluster] Unable to mirror initial upload completion to the manager.'); }
         }

@@ -21,7 +21,7 @@ async function setup(t) {
     t.mock.method(Http, 'createServer', () => ({ listen() {}, close() {} }));
     const { default: State, triggerGlobalShutdown } = await import(`../src/state.js?test=${++moduleId}`);
     const server = {
-        id: 'server-1', isPrimary: true, isWorker: true, organization_id: 'platform', host: 'platform.test',
+        id: 'server-1', isPrimary: true, isWorker: true, organizationId: 'platform', host: 'platform.test',
         on() {}, workers: new Map(),
         db: { execute: async request => { if (request.method === 'db.object.read') return { object: [] }; order.push('persist'); return { object: [request.object] }; } },
         send: () => order.push('shutdown-workers')

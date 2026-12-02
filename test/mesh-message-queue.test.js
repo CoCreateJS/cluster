@@ -125,7 +125,7 @@ test('same server control and tenant queues remain isolated; tenant closure clea
     mesh.organizations.set('tenant', []);
     mesh.outboundManager.connectPeer({ _id: 'peer', ip: '192.0.2.1' }, 1, 'tenant');
     send('control');
-    send('tenant', { organization_id: 'tenant' });
+    send('tenant', { organizationId: 'tenant' });
     assert.equal(mesh.messageQueues.size, 2);
     mesh.closeOrganization('tenant');
     assert.equal(mesh.messageQueues.size, 1);

@@ -27,7 +27,7 @@ const workerControls = ['cordon', 'shed', 'drain'];
 const missingId = value => value == null || value === '';
 const includesTarget = (target, id) => target === undefined ||
     (Array.isArray(target) ? target : [target]).some(value => String(value) === String(id));
-const organizationDelivery = payload => Boolean(payload.organization_id &&
+const organizationDelivery = payload => Boolean(payload.organizationId &&
     !presenceEvents.includes(payload.method) && !primaryControls.includes(payload.method) &&
     !workerControls.includes(payload.method));
 
@@ -65,15 +65,15 @@ export function init(server, pendingPromises) {
     }
 
     function updateOrganizationWorker(payload) {
-        const { organization_id, workerId, method } = payload;
-        const workers = organizationWorkers.get(organization_id) || new Set();
+        const { organizationId, workerId, method } = payload;
+        const workers = organizationWorkers.get(organizationId) || new Set();
         const wasActive = workers.size > 0;
         if (method === 'orgDisconnected') workers.delete(workerId);
         else workers.add(workerId);
-        if (workers.size) organizationWorkers.set(organization_id, workers);
-        else organizationWorkers.delete(organization_id);
+        if (workers.size) organizationWorkers.set(organizationId, workers);
+        else organizationWorkers.delete(organizationId);
         if (wasActive !== Boolean(workers.size)) {
-            server.emit(workers.size ? 'orgConnected' : 'orgDisconnected', { organization_id });
+            server.emit(workers.size ? 'orgConnected' : 'orgDisconnected', { organizationId });
         }
     }
 
@@ -109,7 +109,7 @@ export function init(server, pendingPromises) {
         const isCrudMutation = /\.(create|update|delete)$/.test(payload.method);
         if (isCrudMethod && Array.isArray(payload.awareness) && payload.success !== false && !payload.error &&
             payload.serverId === server.id && payload.workerId != null) {
-            addAwareness(server.workers.awareness, payload.organization_id, payload.awareness, payload.workerId);
+            addAwareness(server.workers.awareness, payload.organizationId, payload.awareness, payload.workerId);
         }
         // Queue local work: synchronous eviction must not remove remote routes first.
         const local = Promise.resolve().then(() =>
@@ -121,12 +121,12 @@ export function init(server, pendingPromises) {
             (Array.isArray(payload.server) ? payload.server : [payload.server])
                 .some(id => String(id) !== String(server.id));
         if (payload.serverId === server.id && targetsOtherNodes &&
-            (payload.organization_id || payload.server !== undefined || payload.cluster !== undefined)) {
+            (payload.organizationId || payload.server !== undefined || payload.cluster !== undefined)) {
             server.cluster.send(payload);
         }
 
         const awarenessTargets = isCrudMutation && Array.isArray(payload.awareness)
-            ? getAwareness(server.workers.awareness, payload.organization_id, payload.awareness) : undefined;
+            ? getAwareness(server.workers.awareness, payload.organizationId, payload.awareness) : undefined;
         const localReadResponse = fromWorker && isCrudMethod && payload.method.endsWith('.read') &&
             payload.serverId === server.id && payload.workerId != null;
         const workers = targetsThisNode && !localReadResponse && !(payload.primary === true && primaryControls.includes(payload.method))
@@ -134,7 +134,7 @@ export function init(server, pendingPromises) {
                 if (!includesTarget(payload.worker, worker.id)) return false;
                 if (awarenessTargets && !awarenessTargets.has(worker.id)) return false;
                 if (organizationDelivery(payload)) {
-                    return organizationWorkers.get(payload.organization_id)?.has(worker.id) &&
+                    return organizationWorkers.get(payload.organizationId)?.has(worker.id) &&
                         !(payload.serverId === server.id && payload.workerId === worker.id);
                 }
                 return payload.worker !== undefined || payload.broadcast;
@@ -173,8 +173,8 @@ export function init(server, pendingPromises) {
     }
 
     for (const method of presenceEvents) {
-        process.on(method, (organization_id, details = {}) => {
-            const payload = { method, organization_id, workerId: details.workerId ?? server.workerId };
+        process.on(method, (organizationId, details = {}) => {
+            const payload = { method, organizationId, workerId: details.workerId ?? server.workerId };
             if (server.isPrimary) updateOrganizationWorker(payload);
             else server.send(payload);
         });
@@ -184,8 +184,8 @@ export function init(server, pendingPromises) {
             receive(payload, reply => (worker.process || worker).send(reply), worker));
         cluster.on('exit', worker => {
             const id = [...server.workers.values()].find(record => record.process === worker)?.id ?? worker.id;
-            for (const organization_id of organizationWorkers.keys()) {
-                updateOrganizationWorker({ method: 'orgDisconnected', organization_id, workerId: id });
+            for (const organizationId of organizationWorkers.keys()) {
+                updateOrganizationWorker({ method: 'orgDisconnected', organizationId, workerId: id });
             }
             for (const [key, pending] of pendingPromises) {
                 if (pending.workerId === worker.id) {

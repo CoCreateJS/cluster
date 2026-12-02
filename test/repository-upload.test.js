@@ -11,11 +11,11 @@ function fixture({ failCompletion = false, failLocal = false } = {}) {
     const cluster = { repositories: [structuredClone(template), { url: 'other', initialUpload: { enabled: false, completed: false } }] };
     const reservations = new Map(), requests = [], mirrored = [];
     const server = {
-        id: 'node-1', cluster_id: 'cluster-1', organization_id: 'tenant', host: 'tenant.test',
-        manager: { organization_id: 'parent', send: async request => { mirrored.push(structuredClone(request)); } },
+        id: 'node-1', cluster_id: 'cluster-1', organizationId: 'tenant', host: 'tenant.test',
+        manager: { organizationId: 'parent', send: async request => { mirrored.push(structuredClone(request)); } },
         db: { execute: async request => {
             requests.push(structuredClone(request));
-            assert.equal(request.organization_id, 'tenant');
+            assert.equal(request.organizationId, 'tenant');
             if (request.array === 'clusters') {
                 if (request.method === 'db.object.read') return { object: [structuredClone(cluster)] };
                 if (failCompletion) return { error: ['failed'] };

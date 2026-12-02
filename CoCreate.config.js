@@ -1,5 +1,5 @@
 export default {
-    "organization_id": "",
+    "organizationId": "",
     "key": "",
     "host": "",
     "directories": [

@@ -24,7 +24,7 @@ async function checkout(t) {
     await git('commit', '-m', 'Initial');
     await git('remote', 'add', 'origin', remote);
     await git('push', 'origin', 'dev');
-    return { root, workspace, remote, git, server: { organization_id: 'platform' } };
+    return { root, workspace, remote, git, server: { organizationId: 'platform' } };
 }
 
 test('shutdown commits changes, preserves exclusions, and pushes the current branch', async t => {
@@ -49,7 +49,7 @@ test('push failure leaves the local checkpoint intact', async t => {
 });
 
 test('missing checkout is skipped', async () => {
-    assert.deepEqual(await saveRepository({ server: { organization_id: 'platform' }, localFsRoot: '/nonexistent-ai-checkout', settings: { directory: 'app' } }), {
+    assert.deepEqual(await saveRepository({ server: { organizationId: 'platform' }, localFsRoot: '/nonexistent-ai-checkout', settings: { directory: 'app' } }), {
         skipped: true, reason: 'no-checkout'
     });
 });

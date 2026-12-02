@@ -115,8 +115,8 @@ export class Workers extends Map {
 
         if (deadWorkerId === null) return;
 
-        for (const organization_id of [...this.awareness.keys()]) {
-            removeAwareness(this.awareness, organization_id, deadWorkerId);
+        for (const organizationId of [...this.awareness.keys()]) {
+            removeAwareness(this.awareness, organizationId, deadWorkerId);
         }
 
         if (this.server.state?.evaluatePrimaryFallback) {

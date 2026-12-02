@@ -14,7 +14,7 @@ function setup(t) {
         close(code) { this.readyState = 3; this.emit('close', code); }
     }
     const mesh = new ServerMesh();
-    mesh.server = { isPrimary: true, id: 'server-z', ip: '192.0.2.10', organization_id: 'platform', host: 'platform.test' };
+    mesh.server = { isPrimary: true, id: 'server-z', ip: '192.0.2.10', organizationId: 'platform', host: 'platform.test' };
     const outbound = new ServerMeshOutbound(mesh, Socket);
     outbound.server = mesh.server;
     mesh.outboundManager = outbound;
@@ -28,7 +28,7 @@ test('peer discovery queries older running servers before initiating sockets', a
     const { mesh, outbound, sockets } = setup(t);
     mesh.server.db = { execute: async request => {
         assert.deepEqual(request.filter.query, { _id: { $lt: 'server-z' }, 'primary.status': 'running' });
-        assert.equal(request.organization_id, 'platform');
+        assert.equal(request.organizationId, 'platform');
         return { object: [{ _id: 'server-a', ip: '192.0.2.1' }, { _id: 'server-b', ip: '192.0.2.2' }] };
     } };
     await outbound.getServers();
@@ -160,7 +160,7 @@ test('worker Mesh attaches as server.cluster and forwards direct sends through p
     await mesh.init(server);
     assert.equal(server.cluster, mesh);
     assert.equal(server.mesh, undefined);
-    const payload = { method: 'cursor', organization_id: 'org' };
+    const payload = { method: 'cursor', organizationId: 'org' };
     server.cluster.send(payload);
     assert.equal(forwarded.length, 1);
     assert.equal(forwarded[0].method, 'mesh.outbound_mesh_relay');

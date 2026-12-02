@@ -33,9 +33,9 @@ export class ServerMeshOutbound {
         this.reconnectWaitMs = 120000; // Ten attempts: up to 7s backoff plus a 5s handshake.
     }
 
-    closeOrganization(organization_id) {
+    closeOrganization(organizationId) {
         for (const [key, timerId] of this.retryTimers) {
-            if (!key.startsWith(`${organization_id}:`)) continue;
+            if (!key.startsWith(`${organizationId}:`)) continue;
             clearTimeout(timerId);
             this.retryTimers.delete(key);
         }
@@ -71,16 +71,16 @@ export class ServerMeshOutbound {
             });
         }
 
-        await this.getServers(this.server.organization_id);
+        await this.getServers(this.server.organizationId);
     }
 
     /**
      * Discovers an organization's older running peers and connects them.
      * The peer results are emitted for interested server components.
      */
-    async getServers(organization_id = this.server?.organization_id) {
-        if (!this.server?.db || !organization_id) return;
-        const ownOrganization = organization_id === this.server.organization_id;
+    async getServers(organizationId = this.server?.organizationId) {
+        if (!this.server?.db || !organizationId) return;
+        const ownOrganization = organizationId === this.server.organizationId;
 
         const readPayload = {
             method: 'db.object.read',
@@ -88,11 +88,11 @@ export class ServerMeshOutbound {
             filter: {
                 query: {
                     'primary.status': 'running',
-                    ...(!ownOrganization && { tenant_organization_id: organization_id })
+                    ...(!ownOrganization && { tenant_organizationId: organizationId })
                 },
                 limit: 0
             },
-            organization_id: this.server.organization_id,
+            organizationId: this.server.organizationId,
             host: this.server.host
         };
 
@@ -107,9 +107,9 @@ export class ServerMeshOutbound {
                 .filter(peer => serverIdentity(peer) && serverIdentity(peer) < this.server.id)
                 .sort((a, b) => serverIdentity(a).localeCompare(serverIdentity(b)));
             if (ownOrganization) this.peers = peers;
-            this.server.emit?.('organizationPeers', { organization_id, peers });
+            this.server.emit?.('organizationPeers', { organizationId, peers });
             for (const targetPeer of peers) {
-                this.connectPeer(targetPeer, peers.length, ownOrganization ? undefined : organization_id);
+                this.connectPeer(targetPeer, peers.length, ownOrganization ? undefined : organizationId);
             }
         } catch (err) {
             console.error("[@cocreate/server-mesh/outbound] Failed to discover peers:", err.message);
@@ -122,10 +122,10 @@ export class ServerMeshOutbound {
      * @param {Object|string} targetPeer - Peer metadata object or IP string
      * @param {number} totalPeers - Count of peers for calculating eviction delay
      */
-    connectPeer(targetPeer, totalPeers = 1, organization_id) {
+    connectPeer(targetPeer, totalPeers = 1, organizationId) {
         const targetIp = typeof targetPeer === 'string' ? targetPeer : targetPeer?.ip;
         const targetId = typeof targetPeer === 'object' ? serverIdentity(targetPeer) : targetIp;
-        const connectionKey = `${organization_id || 'control'}:${targetId || targetIp}`;
+        const connectionKey = `${organizationId || 'control'}:${targetId || targetIp}`;
 
         if (!targetIp || targetIp === this.server.ip || this.mesh.activeConnections.has(connectionKey)) return;
 
@@ -136,10 +136,10 @@ export class ServerMeshOutbound {
 
         const connectToPeer = () => {
             if (this.mesh.isClosed) return;
-            if (organization_id && !this.mesh.organizations.has(organization_id)) return;
+            if (organizationId && !this.mesh.organizations.has(organizationId)) return;
 
-            const path = organization_id
-                ? `/${encodeURIComponent(organization_id)}`
+            const path = organizationId
+                ? `/${encodeURIComponent(organizationId)}`
                 : '';
             const targetUrl = `wss://${targetIp}:${this.meshPort}${path}`;
             const previousSocket = this.mesh.activeConnections.get(connectionKey);
@@ -160,13 +160,13 @@ export class ServerMeshOutbound {
             clientSocket.isAlive = true;
             clientSocket.remoteAddress = targetIp;
             clientSocket.serverId = targetId || targetIp;
-            clientSocket.organization_id = organization_id;
+            clientSocket.organizationId = organizationId;
             clientSocket.intentionalClose = false;
             this.mesh.activeConnections.set(connectionKey, clientSocket);
-            if (!organization_id) {
+            if (!organizationId) {
                 this.mesh.addControlSocket(clientSocket);
             } else {
-                this.mesh.addOrganizationSocket(organization_id, clientSocket);
+                this.mesh.addOrganizationSocket(organizationId, clientSocket);
             }
             if (previousSocket) this.mesh.removeSocketFromAllOrgServers(previousSocket);
             this.retryTimers.delete(connectionKey);
@@ -187,7 +187,7 @@ export class ServerMeshOutbound {
 
                 this.mesh.flushMessageQueue(clientSocket);
                 clientSocket.isPeer = true;
-                clientSocket.isControlSocket = !organization_id;
+                clientSocket.isControlSocket = !organizationId;
                 if (clientSocket.isControlSocket) {
                     this.mesh.syncOrganizations(clientSocket);
                 }
@@ -199,10 +199,10 @@ export class ServerMeshOutbound {
                 if (this.mesh.activeConnections.get(connectionKey) !== clientSocket) return;
                 this.mesh.peerDisconnected(clientSocket);
                 if (this.mesh.isClosed || clientSocket.intentionalClose || code === 1000 ||
-                    (organization_id && !this.mesh.organizations.has(organization_id)) || retryCount >= maxRetries) {
+                    (organizationId && !this.mesh.organizations.has(organizationId)) || retryCount >= maxRetries) {
                     this.retryTimers.delete(connectionKey);
                     const exhausted = !this.mesh.isClosed && !clientSocket.intentionalClose && code !== 1000 &&
-                        (!organization_id || this.mesh.organizations.has(organization_id)) && retryCount >= maxRetries;
+                        (!organizationId || this.mesh.organizations.has(organizationId)) && retryCount >= maxRetries;
                     if (exhausted) {
                         void this.mesh.peerUnavailable(clientSocket, { reason: 'retries exhausted', retries: retryCount, closeCode: code });
                     } else {

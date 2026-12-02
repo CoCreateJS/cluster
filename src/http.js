@@ -150,34 +150,34 @@ async function handleTransport(server, req, res) {
 
         const bearer = req.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
         const token = bearer || getCookieToken(req.headers.cookie);
-        let user_id;
+        let userId;
         if (token && server.authenticate) {
             try {
                 const session = await server.authenticate.decodeToken(token, organization.uuid, undefined, host);
-                if (session?.user_id && session.expires > Date.now()) user_id = session.user_id;
+                if (session?.userId && session.expires > Date.now()) userId = session.userId;
             } catch { /* Invalid sessions remain anonymous. */ }
         }
 
         const apiKeyHeader = req.headers['x-api-key'];
-        if (bearer && apiKeyHeader && bearer !== apiKeyHeader && !user_id) {
+        if (bearer && apiKeyHeader && bearer !== apiKeyHeader && !userId) {
             return sendJson(res, 401, { error: 'Conflicting API keys were provided.' });
         }
-        const apikey = apiKeyHeader || (user_id ? undefined : bearer);
+        const apikey = apiKeyHeader || (userId ? undefined : bearer);
         if (apikey !== undefined && (typeof apikey !== 'string' || !apikey.trim())) {
             return sendJson(res, 401, { error: 'A valid API key is required.' });
         }
 
         const authorizationPayload = {
             ...payload,
-            organization_id: organization.uuid,
+            organizationId: organization.uuid,
             host
         };
         delete authorizationPayload.apikey;
         if (apikey) authorizationPayload.apikey = apikey;
-        if (user_id) authorizationPayload.user_id = user_id;
-        else delete authorizationPayload.user_id;
+        if (userId) authorizationPayload.userId = userId;
+        else delete authorizationPayload.userId;
 
-        const request = await server.authorize.request(authorizationPayload, user_id);
+        const request = await server.authorize.request(authorizationPayload, userId);
         request.uuid = payload.uuid;
 
         if (server.responseListeners.has(request.uuid)) {

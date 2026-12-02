@@ -18,10 +18,10 @@ test('primary reads cluster-owned entries without repository config overrides', 
     t.mock.method(config, 'get', () => assert.fail('No repository config lookup'));
     t.mock.method(config, 'query', () => assert.fail('No configs lookup for repository settings'));
     let reads = 0;
-    const repository = await init({ isPrimary: true, projectRoot: '/srv/server', organization_id: 'tenant', cluster_id: 'cluster-1', host: 'tenant.test', db: { execute: async request => {
+    const repository = await init({ isPrimary: true, projectRoot: '/srv/server', organizationId: 'tenant', cluster_id: 'cluster-1', host: 'tenant.test', db: { execute: async request => {
         reads++;
         assert.equal(request.array, 'clusters');
-        assert.equal(request.organization_id, 'tenant');
+        assert.equal(request.organizationId, 'tenant');
         assert.deepEqual(request.filter.query, { _id: 'cluster-1' });
         return { object: [{ repositories: [{ url: 'https://example.test/project.git', enabled: false, initialUpload: { enabled: true, completed: false } }] }] };
     } } });

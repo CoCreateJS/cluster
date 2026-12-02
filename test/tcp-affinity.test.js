@@ -85,7 +85,7 @@ test('resolves the hostname through DB and returns organization identity', async
     } } };
 
     assert.deepEqual(await resolveOrganizationForHost(server, 'tenant.example.test'), {
-        host: 'tenant.example.test', organization_id: 'org-1'
+        host: 'tenant.example.test', organizationId: 'org-1'
     });
     assert.deepEqual(calls, [{ host: 'tenant.example.test' }]);
 });
@@ -107,9 +107,9 @@ test('leaves organization lookup to the accepting node when affinity is enabled'
     const pending = inspectOrganizationAffinity(server, socket);
     socket.write(hello);
 
-    assert.deepEqual(await pending, { host: 'tenant.example.test', organization_id: 'org-1' });
+    assert.deepEqual(await pending, { host: 'tenant.example.test', organizationId: 'org-1' });
     assert.deepEqual(server.tcp.organizationBySocket.get(socket), {
-        host: 'tenant.example.test', organization_id: 'org-1'
+        host: 'tenant.example.test', organizationId: 'org-1'
     });
     assert.deepEqual(socket.read(), hello);
     socket.destroy();
@@ -208,7 +208,7 @@ test('peeks SNI, resolves organization, and forwards the original TLS stream', a
     });
 
     assert.deepEqual(lookups, [{ host: 'tenant.example.test' }]);
-    assert.deepEqual(organizationAtForward, { host: 'tenant.example.test', organization_id: 'org-1' });
+    assert.deepEqual(organizationAtForward, { host: 'tenant.example.test', organizationId: 'org-1' });
     assert.deepEqual(result, {
         host: 'tenant.example.test',
         servername: 'tenant.example.test'

@@ -22,7 +22,7 @@ export async function init(server) {
     try {
         response = await server.db.execute({
             method: 'db.object.read',
-            organization_id: server.organization_id,
+            organizationId: server.organizationId,
             host: server.host,
             array: 'keys',
             filter: {

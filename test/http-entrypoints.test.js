@@ -75,11 +75,11 @@ test('component HTTP entrances require affirmative authorization', async () => {
 test('manager applies authorized server patches in parent scope without invoking local state save', async () => {
     const patch = { _id: 'server-1', worker2: { status: 'stopped' } };
     const result = await request('manager', {
-        method: 'db.object.update', array: 'servers', object: patch, organization_id: 'tenant', host: 'tenant.test', upsert: true
+        method: 'db.object.update', array: 'servers', object: patch, organizationId: 'tenant', host: 'tenant.test', upsert: true
     }, { authorize: () => true });
     assert.equal(result.status, 200);
     assert.deepEqual(result.calls.find(([name]) => name === 'crud')[1], {
-        method: 'db.object.update', array: 'servers', object: patch, upsert: true, organization_id: 'platform', host: 'platform.test'
+        method: 'db.object.update', array: 'servers', object: patch, upsert: true, organizationId: 'platform', host: 'platform.test'
     });
     assert.equal((await request('manager', { method: 'db.object.update', array: 'contacts', object: patch }, { authorize: () => true })).status, 400);
     assert.equal((await request('manager', { method: 'db.object.update', array: 'servers', object: patch })).status, 403);
@@ -93,12 +93,12 @@ test('default permissions remain the authorization service responsibility', asyn
 
 test('authorized API uses host scope, ignores forged runtime identity and omits the caller key', async () => {
     const { status, calls, body } = await request('api', {
-        ...api, organization_id: 'victim', host: 'victim.test',
-        socket: { organization_id: 'victim' }, user_id: 'admin', url: 'https://unrequested.test'
+        ...api, organizationId: 'victim', host: 'victim.test',
+        socket: { organizationId: 'victim' }, userId: 'admin', url: 'https://unrequested.test'
     }, { authorize: () => true });
     assert.equal(status, 200);
     const envelope = calls.find(([name]) => name === 'api')[1];
-    assert.deepEqual(envelope, { ...api, organization_id: 'platform', host: 'platform.test' });
+    assert.deepEqual(envelope, { ...api, organizationId: 'platform', host: 'platform.test' });
     assert.equal(calls.find(([name]) => name === 'authorize')[1].apikey, 'cluster-key');
     assert.equal(JSON.stringify(body).includes('cluster-key'), false);
 });
@@ -109,7 +109,7 @@ test('workflow dispatch uses the authorized sanitized envelope', async () => {
     });
     assert.equal(status, 200);
     assert.deepEqual(calls.find(([name]) => name === 'workflow')[1], {
-        method: 'workflow.scale', scale: [{ allowed: true }], organization_id: 'platform', host: 'platform.test'
+        method: 'workflow.scale', scale: [{ allowed: true }], organizationId: 'platform', host: 'platform.test'
     });
 });
 
@@ -193,7 +193,7 @@ test('manager provider requests authorize once through the API entrance', async 
 
 test('each component rejects scope and operation changes made during authorization', async () => {
     for (const [kind, input, field, value] of [
-        ['api', api, 'organization_id', 'victim'],
+        ['api', api, 'organizationId', 'victim'],
         ['api', api, 'host', 'victim.test'],
         ['api', api, 'api', 'other-provider'],
         ['api', api, 'endpoint', 'delete-instance'],
@@ -249,7 +249,7 @@ async function invokeHttp(handler, input, url = '/api') {
 test('API HTTP entrance executes the real API pipeline with sanitized input', async () => {
     const order = [];
     const server = {
-        organization_id: 'platform',
+        organizationId: 'platform',
         send: async envelope => envelope,
         authorize: { ...Authorize, check: async envelope => {
             order.push('authorize');
@@ -259,7 +259,7 @@ test('API HTTP entrance executes the real API pipeline with sanitized input', as
         db: { getOrganization: async () => ({ uuid: 'platform' }),
             execute: async request => {
                 order.push(request.array);
-                assert.equal(request.organization_id, 'platform');
+                assert.equal(request.organizationId, 'platform');
                 return { object: request.array === 'apis'
                     ? [{ _id: 'cloud-id', name: 'cloud', resolved: true, url: 'https://provider.test' }] : [] };
             }
@@ -285,7 +285,7 @@ test('workflow HTTP entrance executes the real workflow AST after authorizing', 
         db: { getOrganization: async () => ({ uuid: 'platform' }),
             execute: async request => {
                 order.push('workflow');
-                assert.equal(request.organization_id, 'platform');
+                assert.equal(request.organizationId, 'platform');
                 assert.deepEqual(request.filter.query, { name: 'scale' });
                 return { object: [{ name: 'scale', enabled: true, actions: {
                     '$data.accepted': '$payload.scale.0.allowed'

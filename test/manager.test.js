@@ -9,17 +9,17 @@ test('manager serializes only connection fields and directly sends the existing 
     t.mock.method(config, 'get', () => undefined);
     t.mock.method(config, 'query', async () => undefined);
     const manager = await init({ isPrimary: true, fetch: Fetch });
-    assert.equal(manager.organization_id, null);
-    Object.assign(manager, { organization_id: 'parent', host: 'parent.test', apiKey: 'test-only-key' });
+    assert.equal(manager.organizationId, null);
+    Object.assign(manager, { organizationId: 'parent', host: 'parent.test', apiKey: 'test-only-key' });
     assert.equal(typeof manager.send, 'function');
-    assert.deepEqual(Object.keys(manager), ['organization_id', 'host', 'apiKey']);
+    assert.deepEqual(Object.keys(manager), ['organizationId', 'host', 'apiKey']);
     t.mock.method(globalThis, 'fetch', async (url, options) => {
         assert.equal(url, 'https://parent.test/manager');
         assert.equal(options.headers.Authorization, 'Bearer test-only-key');
         assert.deepEqual(JSON.parse(options.body), { method: 'db.object.update', array: 'servers', object: { _id: 'server-1', worker2: { status: 'running' } } });
         return Response.json({ object: [{ _id: 'server-1' }] });
     });
-    const result = await manager.send({ method: 'db.object.update', array: 'servers', object: { _id: 'server-1', worker2: { status: 'running' } }, organization_id: 'tenant', host: 'tenant.test', apikey: 'excluded' });
+    const result = await manager.send({ method: 'db.object.update', array: 'servers', object: { _id: 'server-1', worker2: { status: 'running' } }, organizationId: 'tenant', host: 'tenant.test', apikey: 'excluded' });
     assert.equal(result.object[0]._id, 'server-1');
 });
 
@@ -28,9 +28,9 @@ test('workers inherit manager connection without an inventory read', async t => 
     t.mock.method(config, 'query', async () => undefined);
     const previous = process.env.SERVER_MANAGER;
     t.after(() => { if (previous === undefined) delete process.env.SERVER_MANAGER; else process.env.SERVER_MANAGER = previous; });
-    process.env.SERVER_MANAGER = JSON.stringify({ organization_id: 'parent', host: 'parent.test', apiKey: 'test-only-key' });
-    assert.equal((await init({ isPrimary: false })).organization_id, 'parent');
-    assert.equal((await init({ isPrimary: true })).organization_id, null);
+    process.env.SERVER_MANAGER = JSON.stringify({ organizationId: 'parent', host: 'parent.test', apiKey: 'test-only-key' });
+    assert.equal((await init({ isPrimary: false })).organizationId, 'parent');
+    assert.equal((await init({ isPrimary: true })).organizationId, null);
 });
 
 let moduleId = 0;
@@ -47,9 +47,9 @@ async function setupState(t, { primary = true, failedMirror = false } = {}) {
     const { default: State } = await import(`../src/state.js?manager-test=${++moduleId}`);
     const writes = [], mirrors = [], order = [];
     const server = {
-        id: 'server-1', organization_id: 'tenant', host: 'tenant.test', isPrimary: primary,
+        id: 'server-1', organizationId: 'tenant', host: 'tenant.test', isPrimary: primary,
         workerId: primary ? null : 2, isWorker: !primary, on() {}, workers: new Map(),
-        manager: { organization_id: 'parent', send: async request => {
+        manager: { organizationId: 'parent', send: async request => {
             order.push('mirror'); mirrors.push(structuredClone(request));
             if (failedMirror) throw new Error('offline');
         } },
@@ -88,7 +88,7 @@ test('manager failures log phase and node context without credentials or raw res
     const logs = [];
     t.mock.method(console, 'error', (...args) => logs.push(args));
     const manager = await init({ isPrimary: true, id: 'local-server', cluster_id: 'cluster-1', fetch: Fetch });
-    Object.assign(manager, { organization_id: 'parent', host: 'parent.test', apiKey: 'private-manager-key' });
+    Object.assign(manager, { organizationId: 'parent', host: 'parent.test', apiKey: 'private-manager-key' });
     const request = { method: 'post', endpoint: 'create-instance', data: { server_id: 'new-server', cluster_id: 'cluster-1' } };
     for (const [phase, respond] of [
         ['transport', () => { throw Object.assign(new TypeError('private-manager-key'), { cause: { code: 'ECONNRESET' } }); }],
