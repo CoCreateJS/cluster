@@ -48,7 +48,7 @@ function setup(t) {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     t.after(() => mesh.outboundManager.close());
     mesh.outboundManager.connectPeer({ _id: 'peer', ip: '192.0.2.1' });
-    const send = (value, extra = {}) => mesh.send({ method: 'example', server: 'peer', value, ...extra });
+    const send = (value, extra = {}) => mesh.send({ execute: 'example', server: 'peer', value, ...extra });
     return { mesh, sockets, send };
 }
 
@@ -75,7 +75,7 @@ test('connecting and disconnected messages replay in FIFO order on the replaceme
 
 test('prepared operators remain intact while queued and sent', async t => {
     const { mesh, sockets } = setup(t);
-    const message = { method: 'db.partition.update', server: 'peer', uuid: 'prepared',
+    const message = { execute: 'db.partition.update', server: 'peer', uuid: 'prepared',
         created: { $date: 1700000000000 },
         image: 'binary[0]', thumbnail: 'binary[1]', label: '日本語 🌱',
         binary: [
@@ -153,7 +153,7 @@ test('a synchronous send failure retains the unsent message ahead of subsequent 
 test('broadcast recipients each retain one independent queue and preserve the encoded envelope', async t => {
     const { mesh, sockets } = setup(t);
     mesh.outboundManager.connectPeer({ _id: 'other', ip: '192.0.2.2' });
-    const message = { method: 'example', value: 1 };
+    const message = { execute: 'example', value: 1 };
     mesh.send(message);
     message.value = 99;
     assert.equal(mesh.messageQueues.size, 2);
@@ -195,7 +195,7 @@ test('retry exhaustion emits peerUnavailable and directly invokes its workflow w
     assert.equal(events.length, 1);
     assert.equal(events[0].name, 'peerUnavailable');
     assert.equal(invocations.length, 1);
-    assert.equal(invocations[0].payload.method, 'workflow.peerUnavailable');
+    assert.equal(invocations[0].payload.execute, 'workflow.peerUnavailable');
     assert.equal(invocations[0].options, undefined);
     const report = invocations[0].payload.peerUnavailable[0];
     assert.equal(report.serverId, 'peer');

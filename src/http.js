@@ -102,7 +102,7 @@ async function handleRequest(server, req, res) {
 
         if (['PUT', 'PATCH', 'DELETE'].includes(req.method)) {
             return sendJson(res, 405, {
-                error: 'Use POST with a CoCreate payload object containing a method, such as db.object.read. GET and HEAD requests are handled as files.'
+                error: 'Use POST with a CoCreate payload object containing an execute operation, such as db.object.read. GET and HEAD requests are handled as files.'
             }, { Allow: 'GET, HEAD, POST' });
         }
 
@@ -133,8 +133,8 @@ async function handleTransport(server, req, res) {
 
         payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error();
-        if (typeof payload.method !== 'string' || !payload.method.trim()) {
-            return sendJson(res, 400, { error: 'A CoCreate payload object with a method is required.' });
+        if (typeof payload.execute !== 'string' || !payload.execute.trim()) {
+            return sendJson(res, 400, { error: 'A CoCreate payload object with an execute operation is required.' });
         }
         payload.uuid ||= uuid();
     } catch {
@@ -226,7 +226,7 @@ function getCookieToken(cookieHeader = '') {
 }
 
 async function dispatchPayload(server, payload) {
-    const moduleName = payload.method.split('.')[0];
+    const moduleName = payload.execute.split('.')[0];
 
     if (payload.api) return { result: await server.api.send(payload), emitted: false };
     if (moduleName === 'db') {
@@ -236,8 +236,8 @@ async function dispatchPayload(server, payload) {
         return { result: await server.workflow.execute(payload), emitted: false };
     }
 
-    if (!server.emit(payload.method, payload)) {
-        throw Object.assign(new Error(`No handler is registered for '${payload.method}'.`), { code: 'HTTP_HANDLER_NOT_FOUND' });
+    if (!server.emit(payload.execute, payload)) {
+        throw Object.assign(new Error(`No handler is registered for '${payload.execute}'.`), { code: 'HTTP_HANDLER_NOT_FOUND' });
     }
     return { emitted: true };
 }

@@ -57,7 +57,7 @@ async function request(kind, input = {}, options = {}) {
     return { status, body, calls, headers };
 }
 
-const api = { api: 'cloud', endpoint: 'create-instance', method: 'post', data: { cluster_id: 'cluster' } };
+const api = { execute: 'api.cloud', endpoint: 'create-instance', method: 'post', data: { cluster_id: 'cluster' } };
 
 test('component HTTP entrances require affirmative authorization', async () => {
     for (const kind of ['api', 'workflow']) {
@@ -75,14 +75,14 @@ test('component HTTP entrances require affirmative authorization', async () => {
 test('manager applies authorized server patches in parent scope without invoking local state save', async () => {
     const patch = { _id: 'server-1', worker2: { status: 'stopped' } };
     const result = await request('manager', {
-        method: 'db.object.update', array: 'servers', object: patch, organizationId: 'tenant', host: 'tenant.test', upsert: true
+        execute: 'db.object.update', array: 'servers', object: patch, organizationId: 'tenant', host: 'tenant.test', upsert: true
     }, { authorize: () => true });
     assert.equal(result.status, 200);
     assert.deepEqual(result.calls.find(([name]) => name === 'crud')[1], {
-        method: 'db.object.update', array: 'servers', object: patch, upsert: true, organizationId: 'platform', host: 'platform.test'
+        execute: 'db.object.update', array: 'servers', object: patch, upsert: true, organizationId: 'platform', host: 'platform.test'
     });
-    assert.equal((await request('manager', { method: 'db.object.update', array: 'contacts', object: patch }, { authorize: () => true })).status, 400);
-    assert.equal((await request('manager', { method: 'db.object.update', array: 'servers', object: patch })).status, 403);
+    assert.equal((await request('manager', { execute: 'db.object.update', array: 'contacts', object: patch }, { authorize: () => true })).status, 400);
+    assert.equal((await request('manager', { execute: 'db.object.update', array: 'servers', object: patch })).status, 403);
 });
 
 test('default permissions remain the authorization service responsibility', async () => {
@@ -109,7 +109,7 @@ test('workflow dispatch uses the authorized sanitized envelope', async () => {
     });
     assert.equal(status, 200);
     assert.deepEqual(calls.find(([name]) => name === 'workflow')[1], {
-        method: 'workflow.scale', scale: [{ allowed: true }], organizationId: 'platform', host: 'platform.test'
+        execute: 'workflow.scale', scale: [{ allowed: true }], organizationId: 'platform', host: 'platform.test'
     });
 });
 
@@ -121,7 +121,7 @@ test('invalid requests do not dispatch operations', async () => {
     assert.equal((await request('api', {}, { raw: 'x'.repeat(1024 * 1024 + 1) })).status, 413);
     assert.equal((await request('api', { ...api, apikey: 'different' })).status, 401);
     assert.equal((await request('api', {})).status, 400);
-    assert.equal((await request('workflow', { method: 'workflow.other' })).status, 400);
+    assert.equal((await request('workflow', { execute: 'workflow.other' })).status, 400);
 });
 
 test('an API key can be supplied in the existing JSON envelope', async () => {
@@ -198,7 +198,7 @@ test('each component rejects scope and operation changes made during authorizati
         ['api', api, 'api', 'other-provider'],
         ['api', api, 'endpoint', 'delete-instance'],
         ['workflow', { scale: [{}] }, 'method', 'workflow.other'],
-        ['manager', { method: 'db.object.update', array: 'servers', object: { _id: 'server-1' } }, 'array', 'contacts']
+        ['manager', { execute: 'db.object.update', array: 'servers', object: { _id: 'server-1' } }, 'array', 'contacts']
     ]) {
         const result = await request(kind, input, { authorize: envelope => {
             envelope[field] = value;
@@ -220,7 +220,7 @@ test('empty authorization errors allow sanitized operations, while malformed gra
 test('workflow and manager HTTP entrances retain request validation and body limits', async () => {
     for (const [kind, input] of [
         ['workflow', { scale: [{}] }],
-        ['manager', { method: 'db.object.update', array: 'servers', object: { _id: 'server-1' } }]
+        ['manager', { execute: 'db.object.update', array: 'servers', object: { _id: 'server-1' } }]
     ]) {
         for (const [options, expected] of [
             [{ method: 'GET' }, 405],

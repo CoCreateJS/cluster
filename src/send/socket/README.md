@@ -132,7 +132,7 @@ Unicast to a single server:
 
 ```javascript
 CoCreateServer.send({
-	method: "cache.flush",
+	execute: "cache.flush",
 	server: "srv_64f8a1bc90d1",
 	data: {
 		cache: "users"
@@ -144,7 +144,7 @@ Multicast to multiple servers:
 
 ```javascript
 CoCreateServer.send({
-	method: "worker.task",
+	execute: "worker.task",
 	server: ["srv_64f8a1bc90d1", "srv_90e3b2ac81f4"],
 	worker: 2,
 	data: {
@@ -158,7 +158,7 @@ Broadcast to every node:
 ```javascript
 CoCreateServer.send({
 	broadcast: true,
-	method: "reload.configuration"
+	execute: "reload.configuration"
 });
 ```
 
@@ -311,7 +311,7 @@ socket array.
 
 ```javascript
 ServerMesh.send({
-	method: "custom.command",
+	execute: "custom.command",
 	server: "srv123",
 	data: {
 		key: "value"

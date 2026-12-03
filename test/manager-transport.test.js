@@ -15,7 +15,7 @@ test('manager sends in platform scope with a trusted managed organization refere
     assert.equal(typeof server.manager.send, 'function');
     assert.equal(service?.createServer, undefined);
     const payload = {
-        method: 'post', api: 'platform-cloud', endpoint: 'create-instance',
+        execute: 'api.platform-cloud', method: 'post', endpoint: 'create-instance',
         organizationId: 'untrusted-scope', managedOrganization: 'untrusted-tenant',
         host: 'tenant.test', apikey: 'payload-key',
         socketId: 'socket-1', clientId: 'client-1', broadcastSender: true,
@@ -69,7 +69,7 @@ test('manager connection is frozen after its send method is attached', async t =
         assert.equal(payload.managedOrganization, 'tenant');
         return Response.json({ success: true });
     });
-    assert.deepEqual(await server.manager.send({ method: 'post', api: 'aws', endpoint: 'create-instance' }), { success: true });
+    assert.deepEqual(await server.manager.send({ execute: 'api.aws', method: 'post', endpoint: 'create-instance' }), { success: true });
 });
 
 
@@ -79,7 +79,7 @@ test('received error envelopes are returned to the caller', async t => {
     await init(server);
     const response = { error: ['provider unavailable'] };
     t.mock.method(globalThis, 'fetch', async () => Response.json(response));
-    assert.deepEqual(await server.manager.send({ method: 'workflow.createOrganizationServer' }), response);
+    assert.deepEqual(await server.manager.send({ execute: 'workflow.createOrganizationServer' }), response);
 });
 
 test('HTTP failures reject with the parsed response available', async t => {
@@ -88,7 +88,7 @@ test('HTTP failures reject with the parsed response available', async t => {
     const server = { organizationId: 'tenant', fetch: Fetch };
     await init(server);
     t.mock.method(globalThis, 'fetch', async () => Response.json({ error: ['forbidden'] }, { status: 403 }));
-    await assert.rejects(server.manager.send({ method: 'workflow.createOrganizationServer' }), error => {
+    await assert.rejects(server.manager.send({ execute: 'workflow.createOrganizationServer' }), error => {
         assert.equal(error.response.status, 403);
         assert.deepEqual(error.response.data, { error: ['forbidden'] });
         return true;

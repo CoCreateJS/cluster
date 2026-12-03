@@ -216,7 +216,7 @@ export class Workers extends Map {
             stop();
             return;
         }
-        this.server.send({ method: 'shutdown', primary: false, worker: workerId, server: this.server.id })
+        this.server.send({ execute: 'shutdown', primary: false, worker: workerId, server: this.server.id })
             .catch(stop);
     }
 

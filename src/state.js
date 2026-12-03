@@ -194,7 +194,7 @@ function setupSignalHandlers() {
  */
 export function getServerObject(data = {}) {
     return {
-        method: 'db.object.update',
+        execute: 'db.object.update',
         array: 'servers',
         object: {
             uuid: server.documentUuid ?? server.id,
@@ -226,14 +226,14 @@ async function persistLifecycle(payload, attempts = 5) {
 
             if (!errors.length) {
                 if (response?.success && payload.broadcast && typeof server.send === 'function') {
-                    void Promise.resolve().then(() => server.send({ ...response, method: 'db.object.update' }))
+                    void Promise.resolve().then(() => server.send({ ...response, execute: 'db.object.update' }))
                         .catch(error => console.error('[@cocreate/cluster] Unable to broadcast server state:', error.message));
                 }
                 if (server.manager?.organizationId) {
                     try {
                         const { uuid, ...object } = payload.object;
                         await server.manager.send({
-                            ...payload, method: 'db.object.update', object,
+                            ...payload, execute: 'db.object.update', object,
                             filter: { query: serverQuery(server.id), limit: 1 }
                         }, { timeoutMs: 3000 });
                     }
@@ -266,7 +266,7 @@ async function persistLifecycle(payload, attempts = 5) {
 export async function save(overrideStatus) {
     if (server?.db) {
         const current = await server.db.execute({
-            method: 'db.object.read',
+            execute: 'db.object.read',
             array: 'servers',
             filter: { query: serverQuery(server.id), limit: 1 },
             organizationId: server.organizationId,
@@ -371,7 +371,7 @@ export async function cordon(value = true, internalCall = false) {
             server.restoreEdgeListeners();
         }
         if (server.send) {
-            server.send({ method: 'worker_state_change', isCordoned: isCordon });
+            server.send({ execute: 'worker_state_change', isCordoned: isCordon });
         }
     } else {
         evaluatePrimaryFallback();
@@ -429,7 +429,7 @@ export async function shed(arg, internalCall = false) {
     }
 
     if (!server.isPrimary && server.send) {
-        server.send({ method: 'worker_state_change', isShedding: server?.state?.isShedding });
+        server.send({ execute: 'worker_state_change', isShedding: server?.state?.isShedding });
     }
 
     if (server.isPrimary && !internalCall) {
@@ -472,7 +472,7 @@ export async function drain(value = true, internalCall = false) {
     }
 
     if (!server.isPrimary && server.send) {
-        server.send({ method: 'worker_state_change', isDraining: server?.state?.isDraining });
+        server.send({ execute: 'worker_state_change', isDraining: server?.state?.isDraining });
     }
 
     if (server.isPrimary && !internalCall) {
@@ -491,7 +491,7 @@ export async function proxy(value = true, internalCall = false) {
     if (!server?.state || server.state.isProxying === isProxying) return;
     server.state.isProxying = isProxying;
     if (!internalCall && server.send) {
-        await server.send({ method: 'proxy', value: isProxying, broadcast: true });
+        await server.send({ execute: 'proxy', value: isProxying, broadcast: true });
     }
 }
 
@@ -504,7 +504,7 @@ export async function proxy(value = true, internalCall = false) {
 export async function restart(payload = {}, fromEvent = false) {
     if (!fromEvent) {
         const sendPayload = (payload && typeof payload === 'object') ? payload : {};
-        sendPayload.method = 'restart';
+        sendPayload.execute = 'restart';
         if (server.send) server.send(sendPayload);
         return;
     }
@@ -532,7 +532,7 @@ export async function restart(payload = {}, fromEvent = false) {
 export function reboot(payload = {}, fromEvent = false) {
     if (!fromEvent) {
         const sendPayload = (payload && typeof payload === 'object') ? payload : {};
-        sendPayload.method = 'reboot';
+        sendPayload.execute = 'reboot';
         if (!server.isPrimary) sendPayload.primary = true;
         if (server.send) server.send(sendPayload);
         return;
@@ -544,7 +544,7 @@ export function reboot(payload = {}, fromEvent = false) {
     if (server.state) server.state.status = 'REBOOTING';
     
     if (server.cluster) {
-        server.cluster.send({ method: 'mesh.node_status_update', server_id: server.id, status: 'REBOOTING' });
+        server.cluster.send({ execute: 'mesh.node_status_update', server_id: server.id, status: 'REBOOTING' });
     }
     save();
 
@@ -568,7 +568,7 @@ export function reboot(payload = {}, fromEvent = false) {
 export function shutdown(payload = {}, fromEvent = false) {
     if (!fromEvent) {
         const sendPayload = (payload && typeof payload === 'object') ? payload : {};
-        sendPayload.method = 'shutdown';
+        sendPayload.execute = 'shutdown';
         if (!server.isPrimary) sendPayload.primary = true;
         if (server.send) server.send(sendPayload);
         return;
@@ -623,7 +623,7 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
     // Step 2: Notify mesh cluster
     if (server.cluster) {
         server.cluster.send({
-            method: 'mesh.node_status_update',
+            execute: 'mesh.node_status_update',
             server_id: server.id,
             status: (server.state?.status || 'STOPPED').toLowerCase(),
             reason: reason
@@ -672,7 +672,7 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
 
     // Step 4: Command worker processes to shut down
     if (server.send) {
-        server.send({ method: 'shutdown', broadcast: true });
+        server.send({ execute: 'shutdown', broadcast: true });
     }
     
     if (server.workers && server.workers.size === 0) {

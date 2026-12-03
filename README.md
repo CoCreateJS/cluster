@@ -171,7 +171,7 @@ separate work; this service does not imply those integrations are complete.
 Cluster owns the inbound HTTP transport. POST requests with a CoCreate JSON payload
 are scoped from the request host, authorized once, and dispatched by payload: API
 requests call `server.api.send`, `db.*` requests call `server.db.execute`, workflow
-requests call `server.workflow.execute`, and other methods emit their full method name
+requests call `server.workflow.execute`, and other execute operations emit their full name
 through `server.emit`. The request UUID correlates `server.send` responses with the
 open HTTP response. Bodies are limited to 1 MiB; GET and HEAD go to File Server,
 while PUT, PATCH, and DELETE return 405. `/webhooks/*` retains its dedicated API
@@ -200,7 +200,7 @@ Example API request body:
 Example workflow request body:
 
 ```json
-{ "method": "workflow.example", "example": [{ "input": "value" }] }
+{ "execute": "workflow.example", "example": [{ "input": "value" }] }
 ```
 
 ### Node API key initialization
@@ -456,7 +456,7 @@ Browser to server/worker:
 
 ```javascript
 await CoCreate.socket.send({
-	method: "cordon",
+	execute: "cordon",
 	server: "server_b_id",
 	worker: 2,
 	value: true
@@ -479,7 +479,7 @@ Broadcast:
 
 ```javascript
 server.send({
-	method: "custom_worker_event",
+	execute: "custom_worker_event",
 	broadcast: true,
 	data: {
 		status: "ok"
@@ -491,7 +491,7 @@ Target worker:
 
 ```javascript
 server.send({
-	method: "restart",
+	execute: "restart",
 	worker: 2
 });
 ```
@@ -500,7 +500,7 @@ Multiple workers:
 
 ```javascript
 server.send({
-	method: "drain",
+	execute: "drain",
 	worker: [1, 3]
 });
 ```
@@ -510,7 +510,7 @@ Worker control messages use the same envelope:
 ```javascript
 // Allow or prevent new traffic on one worker.
 server.send({
-	method: "cordon",
+	execute: "cordon",
 	server: "server_b_id",
 	worker: 2,
 	value: true
@@ -518,7 +518,7 @@ server.send({
 
 // Drain a worker's active connections and cordon it.
 server.send({
-	method: "drain",
+	execute: "drain",
 	server: "server_b_id",
 	worker: 2,
 	value: true
@@ -526,7 +526,7 @@ server.send({
 
 // Shed selected organizations from a worker.
 server.send({
-	method: "shed",
+	execute: "shed",
 	server: "server_b_id",
 	worker: 2,
 	organizations: ["org_abc123"]
@@ -534,7 +534,7 @@ server.send({
 
 // Stop shedding and allow the worker to accept traffic again.
 server.send({
-	method: "shed",
+	execute: "shed",
 	server: "server_b_id",
 	worker: 2,
 	organizations: false
@@ -545,19 +545,19 @@ Primary process and host lifecycle controls target `primary: true`:
 
 ```javascript
 server.send({
-	method: "restart",
+	execute: "restart",
 	server: "server_b_id",
 	primary: true
 });
 
 server.send({
-	method: "reboot",
+	execute: "reboot",
 	server: "server_b_id",
 	primary: true
 });
 
 server.send({
-	method: "shutdown",
+	execute: "shutdown",
 	server: "server_b_id",
 	primary: true
 });
@@ -586,7 +586,7 @@ Cluster owns its inter-server mesh implementation in `src/send/socket`.
 
 ```javascript
 server.cluster.send({
-	method: "mesh.custom_command",
+	execute: "mesh.custom_command",
 	server: "server_b_id",
 	data: {
 		key: "value"

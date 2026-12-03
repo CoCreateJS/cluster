@@ -189,7 +189,7 @@ function resolveTcpConfig(server, staticConfig) {
 
 async function loadPeers(server, filter) {
     const response = await server.db.execute({
-        method: 'db.object.read',
+        execute: 'db.object.read',
         array: 'servers',
         filter,
         organizationId: server.organizationId,
@@ -327,7 +327,7 @@ async function init(server) {
         if (!listening && server.tcp.reportedListening === undefined) return;
         server.tcp.reportedListening = listening;
         if (process.connected && server.send) {
-            Promise.resolve(server.send({ method: 'worker.listening', state: listening }))
+            Promise.resolve(server.send({ execute: 'worker.listening', state: listening }))
                 .catch(error => console.error('[@cocreate/cluster] Failed to report worker listener state:', error.message));
         }
     };

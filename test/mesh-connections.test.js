@@ -160,7 +160,7 @@ test('worker Mesh attaches as server.cluster and forwards direct sends through p
     await mesh.init(server);
     assert.equal(server.cluster, mesh);
     assert.equal(server.mesh, undefined);
-    const payload = { method: 'cursor', organizationId: 'org' };
+    const payload = { execute: 'cursor', organizationId: 'org' };
     server.cluster.send(payload);
     assert.equal(forwarded.length, 1);
     assert.equal(forwarded[0].method, 'mesh.outbound_mesh_relay');
@@ -179,7 +179,7 @@ test('direct Mesh send preserves the envelope without adding local origin IDs', 
             finally { releaseMeshSegments(mesh.controlSockets[0], complete); }
         }
     } }];
-    const payload = { method: 'example.event', uuid: 'existing-uuid' };
+    const payload = { execute: 'example.event', uuid: 'existing-uuid' };
     mesh.send(payload);
     await new Promise(resolve => setImmediate(resolve));
     for (const field of ['serverId', 'workerId', 'clusterId']) {

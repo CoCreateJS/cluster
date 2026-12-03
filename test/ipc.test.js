@@ -69,7 +69,7 @@ test('targeted shutdown reaches the remote mesh without shutting down the issuin
         emit: (...args) => events.push(args)
     };
     const send = initIPC(server, new Map());
-    await send({ method: 'shutdown', server: 'target-server', primary: true, organizationId: 'tenant' });
+    await send({ execute: 'shutdown', server: 'target-server', primary: true, organizationId: 'tenant' });
     assert.equal(forwarded.length, 1);
     assert.equal(forwarded[0].server, 'target-server');
     assert.deepEqual(events, []);
@@ -82,7 +82,7 @@ test('targeted shutdown executes on the target primary', async t => {
         workers: new Map(), emit: (...args) => events.push(args)
     };
     const send = initIPC(server, new Map());
-    await send({ method: 'shutdown', server: 'target-server', primary: true, organizationId: 'tenant', serverId: 'issuing-server' });
+    await send({ execute: 'shutdown', server: 'target-server', primary: true, organizationId: 'tenant', serverId: 'issuing-server' });
     assert.equal(events.length, 1);
     assert.equal(events[0][0], 'shutdown');
 });
@@ -100,13 +100,13 @@ test('a primary serving as a worker stamps its origin before mesh delivery', asy
     };
     const send = initIPC(server, new Map());
 
-    await send({ method: 'example.changed', organizationId: 'org-1' });
+    await send({ execute: 'example.changed', organizationId: 'org-1' });
     assert.equal(received.length, 1);
     assert.equal(received[0].workerId, 1);
     assert.equal(received[0].serverId, 'server-1');
 
     const remote = await send({
-        method: 'example.changed',
+        execute: 'example.changed',
         organizationId: 'org-1',
         serverId: 'server-2',
         workerId: 7
@@ -132,7 +132,7 @@ test('server.send stores a Promise only at the UUID origin', async () => {
     const send = initIPC(server, pendingPromises);
 
     const responsePromise = send({
-        method: 'example.get',
+        execute: 'example.get',
         worker: 2,
         primary: false,
         broadcast: false,
@@ -177,7 +177,7 @@ test('forwarded broadcasts await all workers and ignore broadcastSender', async 
 
     emitIPCMessage(workers.get(1), {
         uuid: 'existing-uuid', serverId: 'server-1', workerId: 1,
-        method: 'example.changed',
+        execute: 'example.changed',
         broadcast: true,
         broadcastSender: false,
         primary: false
@@ -205,7 +205,7 @@ test('broadcastSender false still returns the completed worker envelope', async 
     };
     const send = initIPC(server, pendingPromises);
     const payload = {
-        method: 'example.fire-and-forget',
+        execute: 'example.fire-and-forget',
         broadcast: true,
         broadcastSender: false
     };
@@ -230,7 +230,7 @@ test('worker-to-worker IPC forwarding preserves prepared operators and binary at
     initIPC(server, new Map());
 
     const message = {
-        method: 'example.relay', server: 'server-1', worker: 2, primary: false,
+        execute: 'example.relay', server: 'server-1', worker: 2, primary: false,
         serverId: 'server-1', workerId: 1, uuid: 'worker-relay',
         value: { date: { $date: 1700000000000 }, text: '東京 🗼', binary: 'binary[0]' },
         binary: [{ $Uint8Array: new Uint8Array([3, 1, 4, 1, 5]) }]
@@ -265,7 +265,7 @@ test('sending an existing UUID routes the response to its source worker', async 
     const send = initIPC(server, pendingPromises);
     const response = {
         uuid: 'request-uuid',
-        method: 'storage.get',
+        execute: 'storage.get',
         serverId: 'server-1',
         workerId: 2,
         response: true,
@@ -296,12 +296,12 @@ test('server and cluster targets are handed to cluster.send by the primary', asy
     const send = initIPC(server, new Map());
 
     await send({
-        method: 'configuration.refresh',
+        execute: 'configuration.refresh',
         server: ['server-2', 'server-3'],
         broadcastSender: false
     });
     await send({
-        method: 'configuration.refresh',
+        execute: 'configuration.refresh',
         cluster: 'cluster-2',
         broadcastSender: false
     });
@@ -327,7 +327,7 @@ test('worker-originated server targets are forwarded into the mesh', () => {
 
     emitIPCMessage(sourceWorker, {
         uuid: 'worker-originated-uuid', serverId: 'server-1', workerId: 1,
-        method: 'configuration.refresh',
+        execute: 'configuration.refresh',
         server: 'server-2',
         primary: false,
         broadcastSender: false
@@ -366,16 +366,16 @@ test('organization messages route only to registered workers and exclude their o
     initIPC(server, new Map());
 
     emitIPCMessage(workers.get(1), {
-        method: 'orgConnected', workerId: 1,
+        execute: 'orgConnected', workerId: 1,
         organizationId: 'organization-1'
     });
     emitIPCMessage(workers.get(2), {
-        method: 'orgConnected', workerId: 2,
+        execute: 'orgConnected', workerId: 2,
         organizationId: 'organization-1'
     });
     emitIPCMessage(workers.get(1), {
         uuid: 'organization-message', serverId: 'server-1', workerId: 1,
-        method: 'crud',
+        execute: 'crud',
         organizationId: 'organization-1',
         broadcast: true
     });
@@ -397,18 +397,18 @@ test('organization messages route only to registered workers and exclude their o
     assert.equal(meshMessages.filter(item => item.uuid === 'organization-message').length, 1);
 
     emitIPCMessage(workers.get(1), {
-        method: 'orgDisconnected', workerId: 1,
+        execute: 'orgDisconnected', workerId: 1,
         organizationId: 'organization-1'
     });
     assert.deepEqual(closedOrganizations, []);
 
     emitIPCMessage(workers.get(2), {
-        method: 'orgDisconnected', workerId: 2,
+        execute: 'orgDisconnected', workerId: 2,
         organizationId: 'organization-1'
     });
     assert.deepEqual(closedOrganizations, ['organization-1']);
     emitIPCMessage(workers.get(2), {
-        method: 'orgDisconnected', organizationId: 'organization-1'
+        execute: 'orgDisconnected', organizationId: 'organization-1'
     });
     assert.deepEqual(closedOrganizations, ['organization-1'], 'duplicate reports do not emit another transition');
 });
@@ -419,8 +419,8 @@ test('last worker exit emits orgDisconnected locally even without Mesh installed
     const server = { id: 'server-1', isPrimary: true, workers: new Map(),
         emit: (event, payload) => events.push([event, payload]) };
     const send = initIPC(server, new Map());
-    send({ method: 'orgConnected', organizationId: 'tenant', workerId: 1 });
-    send({ method: 'orgConnected', organizationId: 'tenant', workerId: 2 });
+    send({ execute: 'orgConnected', organizationId: 'tenant', workerId: 1 });
+    send({ execute: 'orgConnected', organizationId: 'tenant', workerId: 2 });
     assert.deepEqual(events, [['orgConnected', { organizationId: 'tenant' }]]);
     events.length = 0;
     cluster.emit('exit', { id: 1 });
@@ -438,13 +438,13 @@ test('connected reports emit once per organization until all worker registration
     const server = { id: 'node', isPrimary: true, workers: new Map(),
         emit: (event, payload) => events.push([event, payload.organizationId]) };
     const send = initIPC(server, new Map());
-    for (const workerId of [1, 1, 2, 3]) send({ method: 'orgConnected', organizationId: 'tenant', workerId });
-    send({ method: 'orgConnected', organizationId: 'another', workerId: 1 });
+    for (const workerId of [1, 1, 2, 3]) send({ execute: 'orgConnected', organizationId: 'tenant', workerId });
+    send({ execute: 'orgConnected', organizationId: 'another', workerId: 1 });
     assert.deepEqual(events, [['orgConnected', 'tenant'], ['orgConnected', 'another']]);
-    for (const workerId of [1, 2]) send({ method: 'orgDisconnected', organizationId: 'tenant', workerId });
+    for (const workerId of [1, 2]) send({ execute: 'orgDisconnected', organizationId: 'tenant', workerId });
     assert.equal(events.length, 2);
-    send({ method: 'orgDisconnected', organizationId: 'tenant', workerId: 3 });
-    send({ method: 'orgConnected', organizationId: 'tenant', workerId: 2 });
+    send({ execute: 'orgDisconnected', organizationId: 'tenant', workerId: 3 });
+    send({ execute: 'orgConnected', organizationId: 'tenant', workerId: 2 });
     assert.deepEqual(events.slice(2), [['orgDisconnected', 'tenant'], ['orgConnected', 'tenant']]);
     assert.deepEqual([...server.organizationWorkers.get('another')], [1]);
 });
@@ -466,8 +466,8 @@ test('worker IPC forwards local presence events once without reflecting server e
     process.emit('orgConnected', 'tenant', { workerId: 3 });
     process.emit('orgDisconnected', 'tenant', { workerId: 3 });
     assert.deepEqual(sent.map(({ method, organizationId, workerId }) => ({ method, organizationId, workerId })), [
-        { method: 'orgConnected', organizationId: 'tenant', workerId: 3 },
-        { method: 'orgDisconnected', organizationId: 'tenant', workerId: 3 }
+        { execute: 'orgConnected', organizationId: 'tenant', workerId: 3 },
+        { execute: 'orgDisconnected', organizationId: 'tenant', workerId: 3 }
     ]);
     assert.equal(sent.length, 2);
 });
@@ -501,7 +501,7 @@ test('send starts local, worker and cluster delivery independently and awaits lo
     };
     server.send = initIPC(server, pending);
     const socket = { purpose: 'ordinary payload' };
-    const payload = { method: 'db.object.read', organizationId: 'org', clientId: 'client', socket,
+    const payload = { execute: 'db.object.read', organizationId: 'org', clientId: 'client', socket,
         broadcastSender: true };
     let complete = false;
     const result = server.send(payload).then(value => { complete = true; return value; });
@@ -528,7 +528,7 @@ test('destination server, cluster and worker filters apply before local client d
         socket: { send: data => local.push(data) }, cluster: { send() {} }, emit() {} };
     const send = initIPC(server, new Map());
     for (const target of [{ server: 'other' }, { cluster: 'other' }, { worker: 2 }]) {
-        await send({ method: 'db.object.read', organizationId: 'org', ...target });
+        await send({ execute: 'db.object.read', organizationId: 'org', ...target });
     }
     assert.equal(local.length, 0);
     assert.equal(received.length, 1);
@@ -542,7 +542,7 @@ test('local socket failure does not prevent forwarding and rejects the caller aw
         socket: { send() { throw new Error('local delivery failed'); } },
         cluster: { send: data => forwarded.push(data) }, emit() {} };
     const send = initIPC(server, new Map());
-    await assert.rejects(send({ method: 'db.object.read', organizationId: 'org' }), /local delivery failed/);
+    await assert.rejects(send({ execute: 'db.object.read', organizationId: 'org' }), /local delivery failed/);
     assert.equal(received.length, 1);
     assert.equal(forwarded.length, 1);
 });
@@ -551,7 +551,7 @@ test('remote worker IDs do not exclude a same-numbered local worker', async () =
     const received = [];
     const server = { id: 'node', isPrimary: true, workers: new Map([[1, createWorker(1, received)]]),
         organizationWorkers: new Map([['org', new Set([1])]]), emit() {} };
-    await initIPC(server, new Map())({ method: 'db.object.read', organizationId: 'org',
+    await initIPC(server, new Map())({ execute: 'db.object.read', organizationId: 'org',
         serverId: 'remote-node', workerId: 1, broadcastSender: false });
     assert.deepEqual(received.map(item => item.id), [1]);
 });
@@ -577,7 +577,7 @@ test('a worker sends locally and upstream once; receiving another worker deliver
         socket: { send: data => local.push(data) }, emit: (...args) => events.push(args) };
     server.send = initIPC(server, pending);
     const socket = { purpose: 'ordinary payload' };
-    await server.send({ method: 'db.object.read', organizationId: 'org', socket, broadcastSender: true });
+    await server.send({ execute: 'db.object.read', organizationId: 'org', socket, broadcastSender: true });
     assert.equal(local.length, 1);
     assert.equal(upstream.length, 1);
     assert.equal(upstream[0].serverId, 'node');
@@ -585,10 +585,10 @@ test('a worker sends locally and upstream once; receiving another worker deliver
     assert.deepEqual(upstream[0].socket, socket);
     assert.equal(pending.size, 0);
     const receive = process.listeners('message').find(listener => !previous.has(listener));
-    await receive(toFrame({ method: 'db.object.read', organizationId: 'org', serverId: 'remote', workerId: 2 }));
+    await receive(toFrame({ execute: 'db.object.read', organizationId: 'org', serverId: 'remote', workerId: 2 }));
     assert.equal(local.length, 2);
     assert.equal(upstream.filter(data => !data.response).length, 1, 'Incoming delivery only sends its terminal reply');
-    await receive(toFrame({ method: 'db.object.read', organizationId: 'org', worker: 2 }));
+    await receive(toFrame({ execute: 'db.object.read', organizationId: 'org', worker: 2 }));
     assert.equal(local.length, 2, 'A delivery targeted to another worker must not reach this worker');
     assert.equal(events.length, 0);
 });
@@ -597,7 +597,7 @@ test('a socket payload field cannot supply organization scope for routing', asyn
     const local = [], forwarded = [];
     const server = { id: 'node', isPrimary: true, workers: new Map(),
         socket: { send: data => local.push(data) }, cluster: { send: data => forwarded.push(data) }, emit() {} };
-    const payload = { method: 'workflow.complete', socket: { organizationId: 'org' }, broadcastSender: true };
+    const payload = { execute: 'workflow.complete', socket: { organizationId: 'org' }, broadcastSender: true };
     const pending = new Map();
     await initIPC(server, pending)(payload);
     assert.equal(payload.organizationId, undefined);
@@ -613,7 +613,7 @@ test('local eviction cannot remove peer and worker routes before their sends are
         organizationWorkers: new Map([['org', new Set([2])]]),
         socket: { send() { peers.clear(); server.organizationWorkers.clear(); } },
         cluster: { send() { forwarded.push([...peers]); } }, emit() {} };
-    await initIPC(server, new Map())({ method: 'organization.evicted', organizationId: 'org' });
+    await initIPC(server, new Map())({ execute: 'organization.evicted', organizationId: 'org' });
     assert.deepEqual(forwarded, [['remote']]);
     assert.equal(received.length, 1);
     assert.equal(peers.size, 0);
@@ -624,7 +624,7 @@ test('worker exit rejects its unfinished request and clears correlation', async 
     const pending = new Map();
     const server = { id: 'node', isPrimary: true, workers: new Map([[2, worker]]), emit() {} };
     const send = initIPC(server, pending);
-    const failed = assert.rejects(send({ method: 'example.work', worker: 2, primary: false }), /exited before replying/);
+    const failed = assert.rejects(send({ execute: 'example.work', worker: 2, primary: false }), /exited before replying/);
     assert.equal(pending.size, 1);
     cluster.emit('exit', worker);
     await failed;
@@ -637,7 +637,7 @@ test('unmatched responses never execute a method or generate another response', 
         emit() { assert.fail('An unmatched response must not execute'); } };
     initIPC(server, new Map());
     const worker = createWorker(1, received);
-    emitIPCMessage(worker, { method: 'example.work', uuid: 'finished', response: true });
+    emitIPCMessage(worker, { execute: 'example.work', uuid: 'finished', response: true });
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(received, []);
     assert.deepEqual(worker.responses, []);
@@ -653,10 +653,10 @@ test('request correlation uses native worker IDs while presence uses the logical
         workers: new Map([[2, { id: 2, process }]]),
         organizationWorkers: new Map([['org', new Set([2])]]), emit() {} };
     const send = initIPC(server, pending);
-    assert.equal((await send({ method: 'example.work', worker: 2, primary: false })).result, 'ok');
+    assert.equal((await send({ execute: 'example.work', worker: 2, primary: false })).result, 'ok');
     assert.equal(pending.size, 0);
     process.send = () => {};
-    const failed = assert.rejects(send({ method: 'example.work', worker: 2, primary: false }), /exited before replying/);
+    const failed = assert.rejects(send({ execute: 'example.work', worker: 2, primary: false }), /exited before replying/);
     cluster.emit('exit', process);
     await failed;
     assert.equal(pending.size, 0);
@@ -667,7 +667,7 @@ test('a local send fills empty origin fields without changing destination fields
     const forwarded = [];
     const server = { id: 'node', workerId: 1, cluster_id: 'origin-cluster', isPrimary: true, isWorker: true,
         workers: new Map(), cluster: { send: payload => forwarded.push(payload) }, emit() {} };
-    const payload = { method: 'db.object.read', organizationId: 'org', uuid: 'existing-uuid',
+    const payload = { execute: 'db.object.read', organizationId: 'org', uuid: 'existing-uuid',
         serverId: '', workerId: null, clusterId: '',
         server: 'destination-node', cluster: 'destination-cluster', worker: 2 };
     await initIPC(server, new Map())(payload);
@@ -684,11 +684,11 @@ test('a local send fills empty origin fields without changing destination fields
 test('unknown cluster context stays absent and a known local origin can fill its own missing fields', async () => {
     const server = { id: 'node', workerId: 1, isPrimary: true, workers: new Map(), emit() {} };
     const send = initIPC(server, new Map());
-    const initial = await send({ method: 'example.local', serverId: 'node', workerId: 1 });
+    const initial = await send({ execute: 'example.local', serverId: 'node', workerId: 1 });
     assert.equal(initial.workerId, 1);
     assert.equal('clusterId' in initial, false);
     server.cluster_id = 'known-cluster';
-    const existing = await send({ method: 'example.local', serverId: 'node', workerId: 1, clusterId: 'known-cluster' });
+    const existing = await send({ execute: 'example.local', serverId: 'node', workerId: 1, clusterId: 'known-cluster' });
     assert.equal(existing.serverId, 'node');
     assert.equal(existing.workerId, 1);
     assert.equal(existing.clusterId, 'known-cluster');
@@ -706,7 +706,7 @@ for (const origin of [
     test(`relayed origin remains unchanged: ${JSON.stringify(origin)}`, async () => {
         const server = { id: 'node', workerId: 1, cluster_id: 'local-cluster', isPrimary: true,
             workers: new Map(), emit() {} };
-        const payload = { method: 'db.object.read', organizationId: 'org', ...origin };
+        const payload = { execute: 'db.object.read', organizationId: 'org', ...origin };
         await initIPC(server, new Map())(payload);
         for (const field of ['serverId', 'workerId', 'clusterId']) {
             assert.equal(payload[field], origin[field]);
@@ -721,7 +721,7 @@ test('receiving IPC traffic does not stamp the receiving node or worker as its o
     initIPC(server, new Map());
     const source = createWorker(7, []);
     const receive = cluster.listeners('message').at(-1);
-    await receive(source, toFrame({ method: 'db.object.read', organizationId: 'org', uuid: 'relayed', serverId: 'original-node' }));
+    await receive(source, toFrame({ execute: 'db.object.read', organizationId: 'org', uuid: 'relayed', serverId: 'original-node' }));
     const reply = source.responses[0];
     assert.equal(reply.serverId, 'original-node');
     assert.equal('workerId' in reply, false);
@@ -740,7 +740,7 @@ test('CRUD awareness targets matching workers and returns reads only to the requ
     addAwareness(server.workers.awareness, 'org', ['document-a'], 1);
     addAwareness(server.workers.awareness, 'org', ['document-a'], 2);
     const send = initIPC(server, new Map());
-    await send({ method: 'db.object.update', organizationId: 'org', serverId: 'node', workerId: 1,
+    await send({ execute: 'db.object.update', organizationId: 'org', serverId: 'node', workerId: 1,
         awareness: ['document-a'], object: [{ _id: 'a', $set: { value: 2 } }] });
     assert.deepEqual(received.map(item => item.id), [2]);
     assert.equal(received[0].payload.object[0].$set.value, 2);
@@ -749,7 +749,7 @@ test('CRUD awareness targets matching workers and returns reads only to the requ
     received.length = 0;
     const requester = server.workers.get(1);
     const receive = cluster.listeners('message').at(-1);
-    await receive(requester, toFrame({ method: 'db.object.read', organizationId: 'org', serverId: 'node', workerId: 1,
+    await receive(requester, toFrame({ execute: 'db.object.read', organizationId: 'org', serverId: 'node', workerId: 1,
         awareness: ['document-a'], object: [{ _id: 'a', value: 2 }] }));
     assert.equal(received.length, 0);
     assert.equal(requester.responses.length, 1, 'the read response returns to its requesting worker');

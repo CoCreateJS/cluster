@@ -16,10 +16,10 @@ test('manager serializes only connection fields and directly sends the existing 
     t.mock.method(globalThis, 'fetch', async (url, options) => {
         assert.equal(url, 'https://parent.test/manager');
         assert.equal(options.headers.Authorization, 'Bearer test-only-key');
-        assert.deepEqual(JSON.parse(options.body), { method: 'db.object.update', array: 'servers', object: { _id: 'server-1', worker2: { status: 'running' } } });
+        assert.deepEqual(JSON.parse(options.body), { execute: 'db.object.update', array: 'servers', object: { _id: 'server-1', worker2: { status: 'running' } } });
         return Response.json({ object: [{ _id: 'server-1' }] });
     });
-    const result = await manager.send({ method: 'db.object.update', array: 'servers', object: { _id: 'server-1', worker2: { status: 'running' } }, organizationId: 'tenant', host: 'tenant.test', apikey: 'excluded' });
+    const result = await manager.send({ execute: 'db.object.update', array: 'servers', object: { _id: 'server-1', worker2: { status: 'running' } }, organizationId: 'tenant', host: 'tenant.test', apikey: 'excluded' });
     assert.equal(result.object[0]._id, 'server-1');
 });
 
@@ -54,7 +54,7 @@ async function setupState(t, { primary = true, failedMirror = false } = {}) {
             if (failedMirror) throw new Error('offline');
         } },
         db: { execute: async request => {
-            if (request.method === 'db.object.read') return { object: [{ _id: 'server-1', primary: { status: 'running' } }] };
+            if (request.execute === 'db.object.read') return { object: [{ _id: 'server-1', primary: { status: 'running' } }] };
             order.push('local'); writes.push(structuredClone(request)); return { object: [request.object] };
         } }
     };

@@ -243,7 +243,7 @@ export class ServerMeshInbound {
         if (this.server && typeof this.server.send === 'function') {
             try {
                 this.server.send({
-                    method: 'mesh.inbound',
+                    execute: 'mesh.inbound',
                     broadcast: payload.broadcast ?? true,
                     worker: payload.worker,
                     primary: false,

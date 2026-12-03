@@ -44,7 +44,7 @@ test('worker readiness travels through IPC and is applied by State', async t => 
     const responses = [];
     const worker = { id: 19, process: { id: 19, send: bytes => responses.push(decode(bytes, { operators: false })) } };
     cluster.emit('message', worker, encode({
-        method: 'worker.listening', state: true, workerId: 2,
+        execute: 'worker.listening', state: true, workerId: 2,
         serverId: 'node-1', uuid: 'readiness-1'
     }, { operators: false }));
 

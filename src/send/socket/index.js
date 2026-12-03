@@ -78,7 +78,7 @@ export class ServerMesh extends EventEmitter {
     announceOrganization(organizationId, socket) {
         const controlSockets = socket ? [socket] : this.controlSockets;
         this.socketSend(controlSockets, {
-            method: 'orgRegistered',
+            execute: 'orgRegistered',
             organizationId,
             serverId: this.server.id
         });
@@ -193,38 +193,38 @@ export class ServerMesh extends EventEmitter {
  * @environment server
  */
     handleIPCPayload(payload) {
-        if (!payload || typeof payload !== 'object' || !payload.method) return;
+        if (!payload || typeof payload !== 'object' || !payload.execute) return;
 
-        const { method } = payload;
+        const { execute } = payload;
 
-        if (method === 'mesh.send' || method === 'mesh.outbound_mesh_relay') {
+        if (execute === 'mesh.send' || execute === 'mesh.outbound_mesh_relay') {
             const dataToTransmit = payload.payload ? payload.payload : payload;
             this.send(dataToTransmit);
         } 
-        else if (method === 'mesh.orgData') {
+        else if (execute === 'mesh.orgData') {
             const { organizationId, data } = payload;
             // Relay to network peer sockets subscribed to tenant
             const targetSockets = this.organizations.get(organizationId);
             if (targetSockets && targetSockets.size > 0) {
                 this.socketSend(Array.from(targetSockets), {
-                    method: 'mesh.orgData',
+                    execute: 'mesh.orgData',
                     organizationId,
                     data
                 });
             }
         } 
         else {
-            const targetMethod = method.replace(/^mesh\./, '');
+            const targetMethod = execute.replace(/^mesh\./, '');
             const systemEvents = ['restart', 'reboot', 'shutdown', 'cordon', 'shed', 'drain'];
 
             if (systemEvents.includes(targetMethod)) {
-                const actionPayload = { ...payload, method: targetMethod };
+                const actionPayload = { ...payload, execute: targetMethod };
                 if (typeof this.server.send === 'function') {
                     this.server.send(actionPayload);
                 }
                 this.emit(targetMethod, actionPayload);
             } else {
-                this.emit(method, payload);
+                this.emit(execute, payload);
             }
         }
     }
@@ -273,7 +273,7 @@ export class ServerMesh extends EventEmitter {
             if (this.server) {
                 try {
                     this.server.send({
-                        method: 'mesh.inbound',
+                        execute: 'mesh.inbound',
                         broadcast: true,
                         primary: false,
                         data: message
@@ -322,26 +322,26 @@ export class ServerMesh extends EventEmitter {
             return;
         }
 
-        const method = message.method;
-        if (!method) return;
+        const execute = message.execute;
+        if (!execute) return;
 
         if (message.organizationId && Array.isArray(message.awareness) &&
-            /\.(create|read|update|delete)$/.test(method) && ws.serverId) {
+            /\.(create|read|update|delete)$/.test(execute) && ws.serverId) {
             addAwareness(this.awareness, message.organizationId, message.awareness, ws.serverId);
         }
 
-        if (method === 'orgRegistered') {
+        if (execute === 'orgRegistered') {
             this.handleOrganizationRegistration(message, ws);
             return;
         }
 
-        const targetMethod = method.replace(/^mesh\./, '');
+        const targetMethod = execute.replace(/^mesh\./, '');
         const systemEvents = ['restart', 'reboot', 'shutdown', 'cordon', 'shed', 'drain'];
 
-        if (method === 'mesh.orgAdded') {
-            this.emit(method, message, ws);
+        if (execute === 'mesh.orgAdded') {
+            this.emit(execute, message, ws);
         } else if (systemEvents.includes(targetMethod)) {
-            const ipcPayload = { ...message, method: targetMethod };
+            const ipcPayload = { ...message, execute: targetMethod };
 
             if (this.server && typeof this.server.send === 'function') {
                 this.server.send(ipcPayload);
@@ -355,7 +355,7 @@ export class ServerMesh extends EventEmitter {
                 status: 'received'
             });
         } else {
-            this.emit(method, message, ws);
+            this.emit(execute, message, ws);
         }
     }
 
@@ -368,7 +368,7 @@ export class ServerMesh extends EventEmitter {
 
         if (message.response !== true) {
             this.socketSend(ws, {
-                method: 'orgRegistered',
+                execute: 'orgRegistered',
                 organizationId,
                 serverId: this.server.id,
                 response: true
@@ -390,8 +390,8 @@ export class ServerMesh extends EventEmitter {
  * @environment server
  */
     send(payload) {
-        if (!payload || typeof payload !== 'object' || !payload.method) {
-            console.error("[@cocreate/server-mesh] Cannot transmit mesh payload without a defined 'method' key.");
+        if (!payload || typeof payload !== 'object' || !payload.execute) {
+            console.error("[@cocreate/server-mesh] Cannot transmit mesh payload without a defined 'execute' key.");
             return;
         }
 
@@ -404,7 +404,7 @@ export class ServerMesh extends EventEmitter {
         if (!isPrimary) {
             if (typeof this.server?.send === 'function') {
                 this.server.send({
-                    method: 'mesh.outbound_mesh_relay',
+                    execute: 'mesh.outbound_mesh_relay',
                     payload: payload
                 });
             }
@@ -414,7 +414,7 @@ export class ServerMesh extends EventEmitter {
                 ? this.organizations.get(payload.organizationId) || []
                 : this.controlSockets;
             const awarenessTargets = payload.organizationId && Array.isArray(payload.awareness) &&
-                /\.(create|update|delete)$/.test(payload.method)
+                /\.(create|update|delete)$/.test(payload.execute)
                 ? getAwareness(this.awareness, payload.organizationId, payload.awareness) : undefined;
             const targets = serverTargets === undefined
                 ? awarenessTargets
@@ -527,7 +527,7 @@ export class ServerMesh extends EventEmitter {
         try {
             if (!this.server.workflow?.execute) throw new Error('Workflow service is unavailable.');
             const result = await this.server.workflow.execute({
-                method: 'workflow.peerUnavailable',
+                execute: 'workflow.peerUnavailable',
                 organizationId: this.server.organizationId,
                 host: this.server.host,
                 peerUnavailable: [{ ...structuredClone(report),

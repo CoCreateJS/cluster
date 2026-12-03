@@ -83,7 +83,7 @@ export class ServerMeshOutbound {
         const ownOrganization = organizationId === this.server.organizationId;
 
         const readPayload = {
-            method: 'db.object.read',
+            execute: 'db.object.read',
             array: 'servers',
             filter: {
                 query: {

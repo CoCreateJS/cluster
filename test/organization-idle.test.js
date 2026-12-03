@@ -38,7 +38,7 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
             shutdown: payload => calls.push(['shutdown', payload])
         },
         db: { execute: async request => {
-            if (request.method === 'db.object.update') {
+            if (request.execute === 'db.object.update') {
                 record.primary.status = request.object['primary.status'];
                 calls.push(['status', record.primary.status]);
                 return { object: [structuredClone(record)] };
@@ -93,7 +93,7 @@ test('own-organization last-client grace triggers the existing termination lifec
     assert.deepEqual(calls.map(call => call[0]), ['status', 'drain', 'status', 'terminate', 'shutdown']);
     assert.equal(calls[2][1], 'terminating');
     const termination = calls.find(call => call[0] === 'terminate')[1];
-    assert.equal(termination.method, 'workflow.deleteOrganizationServer');
+    assert.equal(termination.execute, 'workflow.deleteOrganizationServer');
     assert.equal(termination.deleteOrganizationServer.deployment.server_id, 'node');
     assert.equal(termination.deleteOrganizationServer.deployment.id, 'vm');
     assert.deepEqual(logs, []);
@@ -197,7 +197,7 @@ test('Socket reports connected once per local cycle and IPC emits once across wo
     t.after(() => process.removeListener('orgConnected', onConnected));
     const send = server.send;
     server.send = payload => {
-        if (payload.method === 'orgConnected') workerReports.push(payload.workerId);
+        if (payload.execute === 'orgConnected') workerReports.push(payload.workerId);
         return send(payload);
     };
     server.on('orgConnected', () => transitions.push('connected'));

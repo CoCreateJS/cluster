@@ -30,7 +30,7 @@ export async function authenticatedRepositoryEnvironment(server, settings, remot
     let response;
     try {
         response = await server.db.execute({
-            method: 'db.object.read', array: 'apis', organizationId: server.organizationId, host: server.host,
+            execute: 'db.object.read', array: 'apis', organizationId: server.organizationId, host: server.host,
             filter: {
                 query: { ...(/^(?:[a-f\d]{24}|[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i.test(settings.api)
                     ? documentSelector(settings.api) : { name: settings.api }), enabled: true },

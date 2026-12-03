@@ -161,7 +161,7 @@ export class CoCreateServer {
         let persistedServer;
         if (this.isPrimary) {
             const response = await this.db.execute({
-                method: 'db.object.read', array: 'servers',
+                execute: 'db.object.read', array: 'servers',
                 filter: { query: serverQuery(this.id), limit: 1 },
                 organizationId: this.organizationId, host: this.host
             });

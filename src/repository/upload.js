@@ -26,7 +26,7 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
     const scope = { organizationId: server.organizationId, host: server.host };
     const send = request => server.db.execute({ ...request, ...scope });
     const readEntry = async () => {
-        const response = await send({ method: 'db.object.read', array: 'clusters', filter: { query: { uuid: server.cluster_id }, key: { repositories: 1 }, limit: 1 } });
+        const response = await send({ execute: 'db.object.read', array: 'clusters', filter: { query: { uuid: server.cluster_id }, key: { repositories: 1 }, limit: 1 } });
         if (failed(response) || !Array.isArray(response.object?.[0]?.repositories)) throw new Error('Unable to read initial repository publication state.');
         const entries = response.object[0].repositories;
         const index = entries.findIndex(item => item.url === entry.url);
@@ -39,18 +39,18 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
     const id = createHash('sha256').update(`${server.cluster_id}\0${entry.url}`).digest('hex').slice(0, 24);
     let claim;
     try {
-        claim = await send({ method: 'db.object.create', array: 'repository_upload_reservations', object: {
+        claim = await send({ execute: 'db.object.create', array: 'repository_upload_reservations', object: {
             _id: id, cluster_id: server.cluster_id, repository_url: entry.url,
             server_id: server.id, started_at: new Date().toISOString()
         } });
     } catch { claim = null; }
     if (failed(claim) || !claim.object?.length) {
-        const existing = await send({ method: 'db.object.read', array: 'repository_upload_reservations', filter: { query: { _id: id }, limit: 1 } });
+        const existing = await send({ execute: 'db.object.read', array: 'repository_upload_reservations', filter: { query: { _id: id }, limit: 1 } });
         if (!failed(existing) && existing.object?.length) return { skipped: true, reason: 'reserved' };
         throw new Error('Unable to reserve initial repository publication.');
     }
     const release = async () => {
-        const result = await send({ method: 'db.object.delete', array: 'repository_upload_reservations', object: [{ uuid: claim.object[0].uuid }] });
+        const result = await send({ execute: 'db.object.delete', array: 'repository_upload_reservations', object: [{ uuid: claim.object[0].uuid }] });
         if (failed(result)) throw new Error('Unable to release initial repository publication reservation.');
     };
     let uploaded = false;
@@ -70,12 +70,12 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
             [`repositories.${index}.initialUpload.completed`]: true,
             [`repositories.${index}.initialUpload.completedAt`]: new Date().toISOString()
         };
-        const request = { method: 'db.object.update', array: 'clusters', object: patch };
+        const request = { execute: 'db.object.update', array: 'clusters', object: patch };
         const saved = await send(request);
         if (failed(saved) || !saved.object?.length) throw new Error('Initial upload completed but its completion state was not persisted.');
         Object.assign(entry.initialUpload, { completed: true, completedAt: patch[`repositories.${index}.initialUpload.completedAt`] });
         if (server.manager?.organizationId) {
-            try { await server.manager.send({ ...request, ...scope, method: 'db.object.update' }, { timeoutMs: 3000 }); }
+            try { await server.manager.send({ ...request, ...scope, execute: 'db.object.update' }, { timeoutMs: 3000 }); }
             catch { console.error('[@cocreate/cluster] Unable to mirror initial upload completion to the manager.'); }
         }
         await release();

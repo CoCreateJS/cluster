@@ -61,7 +61,7 @@ test('Socket to IPC and IPC to Socket preserve CoSON operators and binary bytes'
     mesh.organizations.set('tenant-a', [peer]);
 
     const socketMessage = {
-        method: 'db.object.update', organizationId: 'tenant-a',
+        execute: 'db.object.update', organizationId: 'tenant-a',
         serverId: 'remote-origin', workerId: 8, uuid: 'socket-to-ipc',
         object: {
             created: { $date: 1700000000123 }, label: '東京 🗼', data: 'binary[0]',
@@ -76,7 +76,7 @@ test('Socket to IPC and IPC to Socket preserve CoSON operators and binary bytes'
     assert.deepEqual([...receivedByWorker[0].object.binary[0].$Uint8Array], new Array(96 * 1024).fill(13));
 
     const ipcMessage = {
-        method: 'cache.refresh', server: 'peer-node', organizationId: 'tenant-a',
+        execute: 'cache.refresh', server: 'peer-node', organizationId: 'tenant-a',
         serverId: 'local-node', workerId: 1, uuid: 'ipc-to-socket',
         created: { $date: 1700000000456 }, label: '日本語 🌱', data: 'binary[0]',
         binary: [{ $Uint8Array: new Uint8Array([2, 7, 1, 8]) }]

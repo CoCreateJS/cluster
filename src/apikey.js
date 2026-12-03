@@ -21,7 +21,7 @@ export async function init(server) {
     let response;
     try {
         response = await server.db.execute({
-            method: 'db.object.read',
+            execute: 'db.object.read',
             organizationId: server.organizationId,
             host: server.host,
             array: 'keys',

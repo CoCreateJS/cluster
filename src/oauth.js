@@ -224,7 +224,7 @@ export function init(server) {
         const organization = await server.db.getOrganization({ host });
         if (!organization?.uuid || organization.error) return null;
         const result = await server.db.execute({
-            method: 'db.object.read',
+            execute: 'db.object.read',
             array: TOKEN_ARRAY,
             organizationId: organization.uuid,
             host,
@@ -270,8 +270,8 @@ export function init(server) {
                 }
             }
             const payload = {
-                method: `workflow.oauth.${name}`,
-                [`oauth.${name}`]: { request },
+                execute: `workflow.oauth.${name}`,
+                data: { request },
                 organizationId: organization.uuid,
                 host,
                 ...(userId && { userId, key_id: userId })

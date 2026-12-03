@@ -110,7 +110,7 @@ test('delete requests graceful shutdown once, keeps tracking until exit, and sup
     assert.equal(workers.get(record.id), record);
     assert.equal(workers.size, 1);
     assert.deepEqual(calls.filter(Array.isArray),
-        [['server.send', { method: 'shutdown', primary: false, worker: record.id, server: 'node-1' }]]);
+        [['server.send', { execute: 'shutdown', primary: false, worker: record.id, server: 'node-1' }]]);
     await exit(record.process);
     assert.equal(workers.size, 0);
     t.mock.timers.tick(2000);
@@ -268,9 +268,9 @@ test('awaited event dispatch returns the envelope and respects once listeners', 
         calls++;
         return { ...payload, result: 'done' };
     });
-    const payload = { method: 'example.request', uuid: 'event-uuid' };
-    assert.equal((await server.emitAsync(payload.method, payload)).result, 'done');
-    assert.equal(await server.emitAsync(payload.method, payload), payload);
+    const payload = { execute: 'example.request', uuid: 'event-uuid' };
+    assert.equal((await server.emitAsync(payload.execute, payload)).result, 'done');
+    assert.equal(await server.emitAsync(payload.execute, payload), payload);
     assert.equal(calls, 1);
 });
 

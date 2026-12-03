@@ -28,8 +28,8 @@ const missingId = value => value == null || value === '';
 const includesTarget = (target, id) => target === undefined ||
     (Array.isArray(target) ? target : [target]).some(value => String(value) === String(id));
 const organizationDelivery = payload => Boolean(payload.organizationId &&
-    !presenceEvents.includes(payload.method) && !primaryControls.includes(payload.method) &&
-    !workerControls.includes(payload.method));
+    !presenceEvents.includes(payload.execute) && !primaryControls.includes(payload.execute) &&
+    !workerControls.includes(payload.execute));
 
 /** IPC owns request/reply correlation; callers always receive the envelope. */
 export function init(server, pendingPromises) {
@@ -65,10 +65,10 @@ export function init(server, pendingPromises) {
     }
 
     function updateOrganizationWorker(payload) {
-        const { organizationId, workerId, method } = payload;
+        const { organizationId, workerId, execute } = payload;
         const workers = organizationWorkers.get(organizationId) || new Set();
         const wasActive = workers.size > 0;
-        if (method === 'orgDisconnected') workers.delete(workerId);
+        if (execute === 'orgDisconnected') workers.delete(workerId);
         else workers.add(workerId);
         if (workers.size) organizationWorkers.set(organizationId, workers);
         else organizationWorkers.delete(organizationId);
@@ -89,24 +89,24 @@ export function init(server, pendingPromises) {
             const fromPeer = payload.serverId !== server.id ||
                 (payload.workerId ?? null) !== (server.workerId ?? null);
             const canExecute = execute && (!server.isPrimary || payload.primary !== false);
-            if (canExecute && fromPeer && payload.method && server.emitMatching) {
-                local.push(Promise.resolve().then(() => server.emitMatching(payload.method, { ...payload })));
+            if (canExecute && fromPeer && payload.execute && server.emitMatching) {
+                local.push(Promise.resolve().then(() => server.emitMatching(payload.execute, { ...payload })));
             }
             return Promise.all(local).then(() => payload);
-        } else if (execute && payload.method &&
+        } else if (execute && payload.execute &&
             (!server.isPrimary || payload.primary !== false)) {
-            return server.emitAsync(payload.method, payload);
+            return server.emitAsync(payload.execute, payload);
         }
         return payload;
     }
 
     async function route(payload, fromWorker = false) {
-        if (presenceEvents.includes(payload.method)) {
+        if (presenceEvents.includes(payload.execute)) {
             updateOrganizationWorker(payload);
             return payload;
         }
-        const isCrudMethod = /\.(create|read|update|delete)$/.test(payload.method);
-        const isCrudMutation = /\.(create|update|delete)$/.test(payload.method);
+        const isCrudMethod = /\.(create|read|update|delete)$/.test(payload.execute);
+        const isCrudMutation = /\.(create|update|delete)$/.test(payload.execute);
         if (isCrudMethod && Array.isArray(payload.awareness) && payload.success !== false && !payload.error &&
             payload.serverId === server.id && payload.workerId != null) {
             addAwareness(server.workers.awareness, payload.organizationId, payload.awareness, payload.workerId);
@@ -127,9 +127,9 @@ export function init(server, pendingPromises) {
 
         const awarenessTargets = isCrudMutation && Array.isArray(payload.awareness)
             ? getAwareness(server.workers.awareness, payload.organizationId, payload.awareness) : undefined;
-        const localReadResponse = fromWorker && isCrudMethod && payload.method.endsWith('.read') &&
+        const localReadResponse = fromWorker && isCrudMethod && payload.execute.endsWith('.read') &&
             payload.serverId === server.id && payload.workerId != null;
-        const workers = targetsThisNode && !localReadResponse && !(payload.primary === true && primaryControls.includes(payload.method))
+        const workers = targetsThisNode && !localReadResponse && !(payload.primary === true && primaryControls.includes(payload.execute))
             ? [...server.workers.values()].filter(worker => {
                 if (!includesTarget(payload.worker, worker.id)) return false;
                 if (awarenessTargets && !awarenessTargets.has(worker.id)) return false;
@@ -140,7 +140,7 @@ export function init(server, pendingPromises) {
                 return payload.worker !== undefined || payload.broadcast;
             }) : [];
 
-        if (['cordon', 'drain'].includes(payload.method) && payload.value !== false) {
+        if (['cordon', 'drain'].includes(payload.execute) && payload.value !== false) {
             const targeted = new Set(workers.map(worker => worker.id));
             const active = [...server.workers.values()].some(worker => !targeted.has(worker.id) &&
                 worker.isListening && !worker.isCordoned && !worker.isDraining);
@@ -174,7 +174,7 @@ export function init(server, pendingPromises) {
 
     for (const method of presenceEvents) {
         process.on(method, (organizationId, details = {}) => {
-            const payload = { method, organizationId, workerId: details.workerId ?? server.workerId };
+            const payload = { execute: method, organizationId, workerId: details.workerId ?? server.workerId };
             if (server.isPrimary) updateOrganizationWorker(payload);
             else server.send(payload);
         });
@@ -185,7 +185,7 @@ export function init(server, pendingPromises) {
         cluster.on('exit', worker => {
             const id = [...server.workers.values()].find(record => record.process === worker)?.id ?? worker.id;
             for (const organizationId of organizationWorkers.keys()) {
-                updateOrganizationWorker({ method: 'orgDisconnected', organizationId, workerId: id });
+                updateOrganizationWorker({ execute: 'orgDisconnected', organizationId, workerId: id });
             }
             for (const [key, pending] of pendingPromises) {
                 if (pending.workerId === worker.id) {

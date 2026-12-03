@@ -61,7 +61,7 @@ test('inbound unexpected closure waits for recovery and finalizes after its boun
     mesh.server.workflow = { async execute(payload) { calls.push(payload); return payload; } };
     const { client, socket } = await connect();
     await disconnect(client, socket);
-    mesh.send({ method: 'example', server: 'peer', organizationId: 'tenant' });
+    mesh.send({ execute: 'example', server: 'peer', organizationId: 'tenant' });
     assert.equal(mesh.messageQueues.size, 1);
     assert.equal(mesh.organizations.has('tenant'), true);
     assert.equal(inbound.reconnectTimers.size, 1);
@@ -95,7 +95,7 @@ test('inbound replacement socket drains queued messages by stable peer ID', { ti
     const { mesh, connect, disconnect } = await setup(t);
     const first = await connect();
     await disconnect(first.client, first.socket);
-    for (const value of [1, 2]) mesh.send({ method: 'example', server: 'peer', organizationId: 'tenant', value });
+    for (const value of [1, 2]) mesh.send({ execute: 'example', server: 'peer', organizationId: 'tenant', value });
     const messages = [];
     let complete;
     const received = new Promise(resolve => { complete = resolve; });
