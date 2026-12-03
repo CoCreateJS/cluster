@@ -228,7 +228,7 @@ function getCookieToken(cookieHeader = '') {
 async function dispatchPayload(server, payload) {
     const moduleName = payload.execute.split('.')[0];
 
-    if (payload.api) return { result: await server.api.send(payload), emitted: false };
+    if (moduleName === 'api') return { result: await server.api.send(payload), emitted: false };
     if (moduleName === 'db') {
         return { result: await server.db.execute(payload), emitted: false };
     }

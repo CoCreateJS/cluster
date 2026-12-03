@@ -44,7 +44,6 @@
   "type": "module",
   "main": "./src/index.js",
   "dependencies": {
-    "@cocreate/config": "^2.0.1",
     "@cocreate/coson": "^1.0.0",
     "@cocreate/utils": "^2.0.2",
     "ws": "^8.21.0"

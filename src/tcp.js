@@ -1,6 +1,5 @@
 import { dotNotationToObject, serverIdentity } from '@cocreate/utils';
 import Net from 'node:net';
-import Config from '@cocreate/config';
 
 const HTTP_PORT = Number(process.env.HTTP_PORT || 80);
 const HTTPS_PORT = Number(process.env.HTTPS_PORT || 443);
@@ -178,13 +177,7 @@ export async function inspectOrganizationAffinity(server, socket, config = serve
 
 function resolveTcpConfig(server, staticConfig) {
     const config = dotNotationToObject(structuredClone(staticConfig), { ...DEFAULT_TCP_CONFIG });
-    return Config.query({
-        type: 'tcp',
-        organizationId: server.organizationId,
-        server: server.host,
-        cluster: server.cluster_id,
-        worker: server.workerId
-    }, server.db).then(dynamic => dotNotationToObject(dynamic || {}, config));
+    return server.config.query('tcp').then(dynamic => dotNotationToObject(dynamic || {}, config));
 }
 
 async function loadPeers(server, filter) {
@@ -303,7 +296,7 @@ async function init(server) {
     if (!server) throw new TypeError('TCP.init requires a server instance.');
     if (server.isPrimary) throw new Error('TCP listeners can only be initialized in worker processes.');
 
-    const staticConfig = Config.get('tcp') || {};
+    const staticConfig = server.config.get('tcp') || {};
     server.tcp = {
         config: dotNotationToObject(staticConfig, { ...DEFAULT_TCP_CONFIG }),
         affinity: staticConfig.affinity ?? null,

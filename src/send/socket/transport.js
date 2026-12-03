@@ -1,8 +1,7 @@
-import Config from '@cocreate/config';
 import { createSegments, createSegmentManifest, SegmentAssembler } from '@cocreate/utils/segments';
 
-function getMeshSegmentSize() {
-    const kib = Number(Config.get('socket.chunkSize') ?? 64);
+function getMeshSegmentSize(config) {
+    const kib = Number(config?.get('socket.chunkSize') ?? 64);
     if (!Number.isInteger(kib) || kib < 16 || kib > 1024) {
         throw new RangeError('socket.chunkSize must be an integer from 16 to 1024 KiB');
     }
@@ -22,8 +21,8 @@ async function sendMessage(socket, data, segmentSize) {
 }
 
 /** Send a CoSON envelope and its binary sections over a Cluster-owned WebSocket. */
-export async function sendMeshSegments(socket, segments) {
-    const segmentSize = getMeshSegmentSize();
+export async function sendMeshSegments(socket, segments, config) {
+    const segmentSize = getMeshSegmentSize(config);
     const manifest = createSegmentManifest(segments.binaries);
     const { messageId } = manifest;
     const binaryIds = manifest.segmentIds;

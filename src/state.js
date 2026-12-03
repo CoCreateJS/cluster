@@ -19,7 +19,6 @@
 import Http from 'node:http';
 import Https from 'node:https';
 import { exec } from 'node:child_process';
-import config from '@cocreate/config';
 import { dotNotationToObject, serverQuery } from '@cocreate/utils';
 
 let server = null;
@@ -81,23 +80,17 @@ export function shutdownWorker(reason) {
 }
 
 /**
- * Loads state configuration using @cocreate/config and queries database overrides
+ * Loads state configuration using the server Config API and queries database overrides
  * for 'state' or 'stateManager' configurations.
  * 
  * @returns {Promise<Object>} Resolved state configuration object
  */
 export async function loadStateConfig() {
-    const sysConfig = await config.get('stateManager') || await config.get('state');
+    const sysConfig = await server.config.get('stateManager') || await server.config.get('state');
 
     let dbConfig = null;
     if (server && server.organizationId) {
-        dbConfig = await config.query({
-            type: 'state',
-            organizationId: server.organizationId,
-            server: server.host,
-            cluster: server.cluster_id,
-            worker: server.workerId
-        }, server.db);
+        dbConfig = await server.config.query('state');
     }
 
     const resolved = {

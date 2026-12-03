@@ -122,7 +122,7 @@ not a Cluster dependency.
 ### Built-in server manager
 
 Cluster resolves the manager organization ID, host, and API key through
-`config.get('manager')` after the database service is attached. It takes a frozen
+`server.config.get('manager')` after the database service is attached. It takes a frozen
 snapshot of that config and freezes the outbound connection after attaching its
 `send()` method. Later
 config changes do not alter the active connection; `send()` remains callable. When
@@ -190,7 +190,7 @@ Example API request body:
 
 ```json
 {
-  "api": "configured-provider",
+  "execute": "api.configured-provider",
   "endpoint": "configured-operation",
   "method": "post",
   "data": { "cluster_id": "cluster-document-id" }
@@ -211,7 +211,7 @@ string/number boolean forms) from its configured organization's `keys` array.
 Selection is ordered by record ID. It does not infer another organization from
 the cluster name or fetch GitHub credentials.
 
-The handler uses `Config.prompt({ apikey: { value } })` to update memory,
+The handler uses `server.config.prompt({ apikey: { value } })` to update memory,
 the process environment, and `~/CoCreate.config.js` while preserving the other
 global settings. Workers inherit the environment rather than repeating the
 lookup or writing the file. No key is generated when none exists. Read or
@@ -833,7 +833,7 @@ organization git metadata is performed.
 ## Platform organization activation
 
 Manager is a transport helper. Its frozen `server.manager` connection comes from
-`config.get('manager')` and contains platform organization ID, host, API key and `send`.
+`server.config.get('manager')` and contains platform organization ID, host, API key and `send`.
 `send` posts a standard envelope to the platform root, sets the platform organization
 on the payload, adds the local tenant as `managedOrganization`, and returns the received JSON
 response. HTTP failures reject with the parsed response attached. Manager does not evaluate

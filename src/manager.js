@@ -1,8 +1,6 @@
-import config from '@cocreate/config';
-
 /** Frozen platform connection; sends standard envelopes over HTTP and awaits their responses. */
 export async function init(server) {
-    const managerConfig = Object.freeze({ ...config.get('manager') });
+    const managerConfig = Object.freeze({ ...server.config.get('manager') });
     const managerOrganizationId = managerConfig.organizationId || null;
     const isManagerServer = Boolean(managerOrganizationId && managerOrganizationId === server.organizationId);
     const connection = isManagerServer ? null : {

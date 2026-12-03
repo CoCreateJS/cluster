@@ -4,8 +4,6 @@
  * Licensed under GNU AGPLv3.
  ********************************************************************************/
 
-import config from '@cocreate/config';
-
 /**
  * Loads this node organization's upload key after CRUD is initialized and saves
  * it through Config for subsequent CLI processes. Workers inherit the primary's
@@ -47,7 +45,7 @@ export async function init(server) {
         throw new Error('The node organization API key is invalid.');
     }
 
-    await config.prompt({ apikey: { value: apikey } });
+    await server.config.prompt({ apikey: { value: apikey } });
 }
 
 export default { init };

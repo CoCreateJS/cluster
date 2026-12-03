@@ -104,7 +104,7 @@ test('authorized API uses host scope, ignores forged runtime identity and omits 
 });
 
 test('workflow dispatch uses the authorized sanitized envelope', async () => {
-    const { status, calls } = await request('workflow', { scale: [{ allowed: true, forbidden: true }], api: 'cloud' }, {
+    const { status, calls } = await request('workflow', { scale: [{ allowed: true, forbidden: true }] }, {
         authorize: envelope => ({ authorized: { ...envelope, scale: [{ allowed: true }] } })
     });
     assert.equal(status, 200);

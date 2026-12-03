@@ -456,7 +456,7 @@ export class ServerMesh extends EventEmitter {
             if (key === undefined) {
                 try {
                     if (socket.readyState === 1) {
-                        void sendMeshSegments(socket, frame).catch(err => {
+                        void sendMeshSegments(socket, frame, this.server?.config).catch(err => {
                             console.error('[@cocreate/server-mesh] Anonymous socket send failed:', err.message);
                         });
                     }
@@ -485,7 +485,7 @@ export class ServerMesh extends EventEmitter {
         socket.meshSending = true;
         try {
             while (queue.length && socket.readyState === 1) {
-                await sendMeshSegments(socket, queue[0].frame);
+                await sendMeshSegments(socket, queue[0].frame, this.server?.config);
                 queue.shift();
             }
         } catch (err) {
@@ -530,7 +530,7 @@ export class ServerMesh extends EventEmitter {
                 execute: 'workflow.peerUnavailable',
                 organizationId: this.server.organizationId,
                 host: this.server.host,
-                peerUnavailable: [{ ...structuredClone(report),
+                workflow: [{ ...structuredClone(report),
                     peerReachable: [...this.activeConnections.values()].some(peer => peer.serverId === report.serverId && peer.readyState === 1)
                 }]
             });

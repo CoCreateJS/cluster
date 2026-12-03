@@ -18,7 +18,6 @@
 
 import { EventEmitter } from 'node:events';
 import { SocketMesh as ServerMesh, IPC } from './send/index.js';
-import Config from '@cocreate/config';
 import { uuid, getClientInfo, serverQuery } from '@cocreate/utils';
 import getDeployment from './getDeployment.js';
 import Manager from './manager.js';
@@ -87,7 +86,7 @@ export class CoCreateServer {
                 }
             });
             const match = typeof this.evaluate === 'function'
-                ? await this.evaluate({ executeAST: expression, node })
+                ? await this.evaluate({ executeAST: expression, node, payload })
                 : expression;
             if (match !== true && match !== event) return [];
             return Promise.all(this.#expressions.rawListeners(expression)
@@ -136,7 +135,7 @@ export class CoCreateServer {
 
         this.state = await State.init(this);
 
-        const config = await Config.prompt({
+        const config = await this.config.prompt({
             'organizationId': '',
             'host': '',
             'server_id': ''
@@ -150,7 +149,7 @@ export class CoCreateServer {
                 this.id = config.server_id;
             } else {
                 this.id = process.env.SERVER_ID || uuid();
-                await Config.prompt({ server_id: { value: this.id } });
+                await this.config.prompt({ server_id: { value: this.id } });
                 console.log(`[@cocreate/cluster] [PRIMARY] Generated & persisted new Server ID: ${this.id}`);
             }
             process.env.SERVER_ID = this.id || "";
@@ -177,7 +176,7 @@ export class CoCreateServer {
             : process.env.SERVER_DOCUMENT_UUID || this.id;
 
         // Configure the local worker collection
-        this.workers.configureWorkers(Config.get('workers'));
+        this.workers.configureWorkers(this.config.get('workers'));
 
         try {
             await ApiKey.init(this);

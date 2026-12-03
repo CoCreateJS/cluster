@@ -173,7 +173,7 @@ test('a cluster unavailable in platform scope cannot dispatch managed scaling', 
 test('managed creation cannot switch to an API different from the authorized request', async t => {
     const { handler, inventory, calls } = await setup(t);
     const input = scalingRequest('create-instance');
-    input.api = 'other-cloud';
+    input.execute = 'api.other-cloud';
     assert.equal((await managedRequest(handler, input)).status, 500);
     assert.equal(inventory.size, 0);
     assert.deepEqual(calls, []);

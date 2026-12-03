@@ -197,7 +197,7 @@ test('retry exhaustion emits peerUnavailable and directly invokes its workflow w
     assert.equal(invocations.length, 1);
     assert.equal(invocations[0].payload.execute, 'workflow.peerUnavailable');
     assert.equal(invocations[0].options, undefined);
-    const report = invocations[0].payload.peerUnavailable[0];
+    const report = invocations[0].payload.workflow[0];
     assert.equal(report.serverId, 'peer');
     assert.equal(report.observerId, 'self');
     assert.equal(report.retries, 10);
