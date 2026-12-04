@@ -1,37 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Http from 'node:http';
-import config from '@cocreate/config';
 import { init } from '../src/manager.js';
 import Fetch from '../src/fetch.js';
-
-test('manager serializes only connection fields and directly sends the existing envelope', async t => {
-    t.mock.method(config, 'get', () => undefined);
-    t.mock.method(config, 'query', async () => undefined);
-    const manager = await init({ isPrimary: true, fetch: Fetch });
-    assert.equal(manager.organizationId, null);
-    Object.assign(manager, { organizationId: 'parent', host: 'parent.test', apiKey: 'test-only-key' });
-    assert.equal(typeof manager.send, 'function');
-    assert.deepEqual(Object.keys(manager), ['organizationId', 'host', 'apiKey']);
-    t.mock.method(globalThis, 'fetch', async (url, options) => {
-        assert.equal(url, 'https://parent.test/manager');
-        assert.equal(options.headers.Authorization, 'Bearer test-only-key');
-        assert.deepEqual(JSON.parse(options.body), { execute: 'db.object.update', array: 'servers', object: { uuid: 'server-1', worker2: { status: 'running' } } });
-        return Response.json({ object: [{ uuid: 'server-1' }] });
-    });
-    const result = await manager.send({ execute: 'db.object.update', array: 'servers', object: { uuid: 'server-1', worker2: { status: 'running' } }, organizationId: 'tenant', host: 'tenant.test', apikey: 'excluded' });
-    assert.equal(result.object[0]._id, 'server-1');
-});
-
-test('workers inherit manager connection without an inventory read', async t => {
-    t.mock.method(config, 'get', () => undefined);
-    t.mock.method(config, 'query', async () => undefined);
-    const previous = process.env.SERVER_MANAGER;
-    t.after(() => { if (previous === undefined) delete process.env.SERVER_MANAGER; else process.env.SERVER_MANAGER = previous; });
-    process.env.SERVER_MANAGER = JSON.stringify({ organizationId: 'parent', host: 'parent.test', apiKey: 'test-only-key' });
-    assert.equal((await init({ isPrimary: false })).organizationId, 'parent');
-    assert.equal((await init({ isPrimary: true })).organizationId, null);
-});
 
 let moduleId = 0;
 async function setupState(t, { primary = true, failedMirror = false } = {}) {
@@ -41,12 +12,11 @@ async function setupState(t, { primary = true, failedMirror = false } = {}) {
             if (!previous.includes(listener)) process.removeListener(signal, listener);
         }
     });
-    t.mock.method(config, 'get', async () => undefined);
-    t.mock.method(config, 'query', async () => undefined);
     t.mock.method(Http, 'createServer', () => ({ listen() {}, close() {} }));
     const { default: State } = await import(`../src/state.js?manager-test=${++moduleId}`);
     const writes = [], mirrors = [], order = [];
     const server = {
+        config: { get() {}, async query() {} },
         id: 'server-1', organizationId: 'tenant', host: 'tenant.test', isPrimary: primary,
         workerId: primary ? null : 2, isWorker: !primary, on() {}, workers: new Map(),
         manager: { organizationId: 'parent', send: async request => {
@@ -67,10 +37,14 @@ for (const primary of [true, false]) {
         const { server, writes, mirrors, order } = await setupState(t, { primary });
         await server.state.save('running');
         assert.deepEqual(order, ['local', 'mirror']);
-        assert.deepEqual(mirrors, writes);
+        const { uuid, ...patch } = writes[0].object;
+        assert.equal(uuid, 'server-1');
+        assert.deepEqual(mirrors, [{
+            ...writes[0], object: patch, filter: { query: { uuid }, limit: 1 }
+        }]);
         assert.equal(writes.length, 1);
         if (primary) assert.equal(writes[0].object.primary.status, 'running');
-        else assert.deepEqual(Object.keys(writes[0].object), ['_id', 'worker2']);
+        else assert.deepEqual(Object.keys(writes[0].object), ['worker2', 'uuid']);
     });
 }
 
@@ -83,18 +57,16 @@ test('failed manager delivery preserves successful local persistence without rep
 });
 
 test('manager failures log phase and node context without credentials or raw response errors', async t => {
-    t.mock.method(config, 'get', () => undefined);
-    t.mock.method(config, 'query', async () => undefined);
     const logs = [];
     t.mock.method(console, 'error', (...args) => logs.push(args));
-    const manager = await init({ isPrimary: true, id: 'local-server', cluster_id: 'cluster-1', fetch: Fetch });
-    Object.assign(manager, { organizationId: 'parent', host: 'parent.test', apiKey: 'private-manager-key' });
-    const request = { method: 'post', endpoint: 'create-instance', data: { serverId: 'new-server', cluster_id: 'cluster-1' } };
+    const config = { get: () => ({ organizationId: 'parent', host: 'parent.test', apiKey: 'private-manager-key' }) };
+    const manager = await init({ config, id: 'local-server', cluster_id: 'cluster-1', fetch: Fetch });
+    const request = { execute: 'workflow.createOrganizationServer', data: { serverId: 'new-server', cluster_id: 'cluster-1' } };
     for (const [phase, respond] of [
         ['transport', () => { throw Object.assign(new TypeError('private-manager-key'), { cause: { code: 'ECONNRESET' } }); }],
         ['http-response', () => new Response('private-provider-error', { status: 503 })],
         ['http-response', () => new Response('private-provider-error', { status: 200 })],
-        ['task-response', () => Response.json({ error: ['private-provider-error'] })]
+        ['task-response', () => Response.json('private-provider-error')]
     ]) {
         const fetch = t.mock.method(globalThis, 'fetch', respond);
         const before = logs.length;
@@ -106,7 +78,7 @@ test('manager failures log phase and node context without credentials or raw res
         assert.equal(entry.phase, phase);
         assert.equal(entry.serverId, 'new-server');
         assert.equal(entry.cluster_id, 'cluster-1');
-        assert.equal(entry.endpoint, 'create-instance');
+        assert.equal(entry.execute, 'workflow.createOrganizationServer');
     }
     const output = JSON.stringify(logs);
     assert.equal(output.includes('private-manager-key'), false);

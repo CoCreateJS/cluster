@@ -465,7 +465,7 @@ test('worker IPC forwards local presence events once without reflecting server e
     server.send = initIPC(server, new Map());
     process.emit('orgConnected', 'tenant', { workerId: 3 });
     process.emit('orgDisconnected', 'tenant', { workerId: 3 });
-    assert.deepEqual(sent.map(({ method, organizationId, workerId }) => ({ method, organizationId, workerId })), [
+    assert.deepEqual(sent.map(({ execute, organizationId, workerId }) => ({ execute, organizationId, workerId })), [
         { execute: 'orgConnected', organizationId: 'tenant', workerId: 3 },
         { execute: 'orgDisconnected', organizationId: 'tenant', workerId: 3 }
     ]);
@@ -511,7 +511,7 @@ test('send starts local, worker and cluster delivery independently and awaits lo
     assert.deepEqual(received[0].payload.socket, socket);
     assert.doesNotThrow(() => JSON.stringify(forwarded[0]));
     assert.equal(pending.size, 1, 'The worker receipt uses the same correlation path as other requests');
-    await Promise.resolve();
+    await new Promise(resolve => setImmediate(resolve));
     assert.equal(local.length, 1);
     assert.deepEqual(local[0].socket, socket);
     assert.equal(complete, false);
@@ -753,4 +753,99 @@ test('CRUD awareness targets matching workers and returns reads only to the requ
         awareness: ['document-a'], object: [{ _id: 'a', value: 2 }] }));
     assert.equal(received.length, 0);
     assert.equal(requester.responses.length, 1, 'the read response returns to its requesting worker');
+});
+
+test('worker destinations discover within organization scope and explicit IDs take precedence', async () => {
+    const received = [], emitted = [];
+    const server = {
+        id: 'node', isPrimary: true,
+        workers: new Map([1, 2, 3, 4].map(id => [id, createWorker(id, received)])),
+        organizationWorkers: new Map([['org', new Set([1, 2, 3])]]),
+        emit: (...args) => emitted.push(args)
+    };
+    server.workers.awareness = new Map([['org', new Map([['ref', new Set([2, 3, 4])]])]]);
+    const send = initIPC(server, new Map());
+    for (const [worker, awareness, expected] of [
+        ['', undefined, [1]],
+        [[], [], [1, 2, 3]],
+        ['', ['ref'], [2]],
+        [[], ['ref'], [2, 3]],
+        ['1', ['ref'], [1]],
+        [[1, '1', '3'], ['ref'], [1, 3]],
+        [[], ['missing'], []],
+        ['4', undefined, []]
+    ]) {
+        received.length = 0;
+        await send({ execute: 'db.object.update', organizationId: 'org', worker, awareness });
+        assert.deepEqual(received.map(item => item.id), expected);
+    }
+    assert.deepEqual(emitted, []);
+});
+
+test('server destinations select once across local and mesh candidates', async () => {
+    const emitted = [], forwarded = [];
+    const server = {
+        id: 'node', isPrimary: true, workers: new Map(),
+        organizationWorkers: new Map([['org', new Set([1])]]),
+        cluster: {
+            getDestinationIds: async payload => payload.awareness?.length
+                ? (payload.awareness.includes('ref') ? ['peer-a', 'peer-b'] : [])
+                : ['peer-a', 'peer-a', 'peer-b'],
+            send: payload => forwarded.push(payload)
+        },
+        emit() {},
+        socket: { send: payload => emitted.push(payload) }
+    };
+    const send = initIPC(server, new Map());
+    for (const [target, awareness, local, remote] of [
+        ['', undefined, true, undefined],
+        [[], undefined, true, ['node', 'peer-a', 'peer-b']],
+        ['', ['ref'], false, 'peer-a'],
+        [[], ['ref'], false, ['peer-a', 'peer-b']],
+        [[], ['missing'], false, undefined],
+        [['peer-b', 'peer-b'], ['missing'], false, ['peer-b']]
+    ]) {
+        emitted.length = forwarded.length = 0;
+        await send({ execute: 'db.object.read', organizationId: 'org', server: target, awareness });
+        assert.equal(emitted.length, Number(local));
+        assert.equal(forwarded.length, Number(remote !== undefined));
+        assert.deepEqual(forwarded[0]?.server, remote);
+    }
+});
+
+test('async destinations resolve before routing and a peer selects its own workers', async () => {
+    const received = [], forwarded = [], evaluations = [];
+    const server = {
+        id: 'node', isPrimary: true,
+        workers: new Map([1, 2, 3].map(id => [id, createWorker(id, received)])),
+        cluster: { send: payload => forwarded.push(payload) },
+        async evaluate({ executeAST, node, payload }) {
+            await new Promise(resolve => setImmediate(resolve));
+            assert.equal(node.endsWith('.work'), true);
+            assert.equal(payload.serverId, 'node');
+            evaluations.push(executeAST);
+            return { '$servers': ['node', 'peer', 'peer'], '$workers': ['2', '3'], '$one': '1', '$none': [] }[executeAST];
+        },
+        emit: () => assert.fail('Worker destinations must not execute on a coordinator')
+    };
+    const send = initIPC(server, new Map());
+    const completion = send({ execute: 'example.work', server: ['peer', '$servers'], worker: ['$workers', '$one', 2] });
+    assert.deepEqual(received, []);
+    assert.deepEqual(forwarded, []);
+    await completion;
+    assert.deepEqual(evaluations, ['$servers', '$workers', '$one']);
+    assert.deepEqual(forwarded[0].server, ['peer', 'node']);
+    assert.deepEqual(forwarded[0].worker, ['2', '3', '1']);
+    assert.deepEqual(received.map(item => item.id), [1, 2, 3]);
+    received.length = 0;
+    await send({ execute: 'example.work', worker: '$workers' });
+    assert.deepEqual(received.map(item => item.id), [2]);
+    received.length = 0;
+    await send({ execute: 'example.work', worker: '$none', broadcast: true });
+    assert.deepEqual(received, []);
+    await send({ execute: 'example.work', server: 'node', worker: [], serverId: 'peer', workerId: 1 });
+    assert.deepEqual(received.map(item => item.id), [1, 2, 3]);
+    assert.equal(received[0].payload.serverId, 'peer');
+    assert.equal(received[0].payload.workerId, 1);
+    assert.deepEqual(received[0].payload.worker, [1, 2, 3]);
 });

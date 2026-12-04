@@ -3,6 +3,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { SocketServer } from '@cocreate/socket/server';
 import { serverIdentity } from '@cocreate/utils';
+import { hasRoutingAwareness, matchesDestination } from '../destinations.js';
 
 const socketProcessEvents = ['socket.destroyAll', 'socket.destroyOrgs', 'organization.balance'];
 
@@ -88,20 +89,20 @@ export class SocketMeshInbound {
 
     async send(payload) {
         const organizationId = payload.organizationId ?? this.server.organizationId;
-        const destinations = payload.server ?? payload.servers;
-        const targets = destinations === undefined ? null : new Set([destinations].flat().map(String));
-        const aware = Array.isArray(payload.awareness) && /\.(create|update|delete)$/.test(payload.execute);
-        if (!aware && !targets && payload.organizationId) {
+        const destinations = payload.server === undefined ? payload.servers : payload.server;
+        const aware = destinations === undefined && Array.isArray(payload.awareness) &&
+            /\.(create|update|delete)$/.test(payload.execute);
+        if (!aware && destinations === undefined && payload.organizationId) {
             return this.socketServer.send(payload);
         }
 
         const clients = aware ? await this.getAwarenessClients(payload) : new Map();
         const platformBroadcast = !payload.organizationId && payload.broadcast && payload.broadcast !== 'false';
-        if (!aware && (targets || platformBroadcast)) {
+        if (!aware && (destinations !== undefined || platformBroadcast)) {
             const organization = this.socketServer.organizations.get(organizationId);
             for (const [clientId, group] of organization?.clients ?? []) {
                 const sockets = [...group.values()].filter(socket =>
-                    !targets || targets.has(socket.clientInfo?.meshServerId));
+                    matchesDestination(destinations, socket.clientInfo?.meshServerId));
                 if (sockets.length) clients.set(clientId, sockets);
             }
         }
@@ -112,7 +113,20 @@ export class SocketMeshInbound {
         return sender.send(payload);
     }
 
-    async getAwarenessClients(payload) {
+    async getDestinationIds(payload) {
+        if (!this.socketServer) return [];
+        const organizationId = payload.organizationId ?? this.server.organizationId;
+        const clients = hasRoutingAwareness(payload)
+            ? await this.getAwarenessClients(payload, false)
+            : this.socketServer.organizations.get(organizationId)?.clients;
+        return [...(clients?.values() ?? [])].flatMap(group =>
+            [...group.values()]
+                .filter(socket => socket.readyState === socket.OPEN &&
+                    matchesDestination(payload.cluster, socket.clientInfo?.meshClusterId))
+                .map(socket => socket.clientInfo?.meshServerId));
+    }
+
+    async getAwarenessClients(payload, includeOrigin = true) {
         const { organizationId, awareness } = payload;
         const values = [...new Set(awareness.filter(value => typeof value === 'string' && value))];
         let peers = [];
@@ -138,14 +152,13 @@ export class SocketMeshInbound {
         }
 
         // The default lookup with no awareness values still selects the origin.
-        const clients = this.socketServer.getAwarenessClients({ ...payload, awareness: [] });
+        const clients = includeOrigin
+            ? this.socketServer.getAwarenessClients({ ...payload, awareness: [] })
+            : new Map();
         const organization = this.socketServer.organizations.get(organizationId);
-        const destinations = payload.server ?? payload.servers;
-        const targetIds = destinations === undefined ? null : new Set([destinations].flat().map(String));
         for (const peer of peers) {
             const clientId = peer?.socketClientId;
-            if (!clientId || (targetIds && !targetIds.has(String(serverIdentity(peer)))) ||
-                clients.has(clientId)) continue;
+            if (!clientId || clients.has(clientId)) continue;
             const group = organization?.clients.get(clientId);
             if (!group) continue;
             const sockets = [...group.values()].filter(socket => socket.clientInfo?.meshServerId === serverIdentity(peer));

@@ -3,15 +3,12 @@ import test from 'node:test';
 import cluster from 'node:cluster';
 import { EventEmitter } from 'node:events';
 import { setImmediate } from 'node:timers/promises';
-import config from '@cocreate/config';
 import { init as initAutoscaler } from '../../autoscaler/src/index.js';
 import { SocketServer } from '../../socket/src/index.js';
 import IPC from '../src/send/ipc.js';
 
 async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = true } = {}) {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-    t.mock.method(config, 'get', async () => undefined);
-    t.mock.method(config, 'query', async () => undefined);
     t.mock.method(console, 'log', () => {});
     const logs = [];
     t.mock.method(console, 'error', (...args) => logs.push(args));
@@ -45,7 +42,7 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
                 return { object: [structuredClone(record)] };
             }
             if (request.array === 'apis') return { object: [{ _id: 'cloud', name: 'aws', provider: 'aws' }] };
-            if (request.array === 'clusters') return { object: [{ _id: 'cluster', clouds: ['cloud'],
+            if (request.array === 'clusters') return { object: [{ uuid: 'cluster', clouds: ['cloud'],
                 autoscaling: { enabled }, scaleIn: { minClusterSize: minimum, drainWaitSeconds: 1, decommissionStrategy: 'local',
                     cpuThreshold: 20, memoryThreshold: 20, consecutiveFlushes: 1 },
                 scaleOut: { cpuThreshold: 90, memoryThreshold: 90, consecutiveFlushes: 1 }, endpoint: { delete: 'delete-instance' } }] };
@@ -91,8 +88,8 @@ test('own-organization last-client grace triggers the existing termination lifec
     assert.equal(calls[2][1], 'terminating');
     const termination = calls.find(call => call[0] === 'terminate')[1];
     assert.equal(termination.execute, 'workflow.deleteOrganizationServer');
-    assert.equal(termination.deleteOrganizationServer.deployment.serverId, 'node');
-    assert.equal(termination.deleteOrganizationServer.deployment.id, 'vm');
+    assert.equal(termination.workflow.deployment.serverId, 'node');
+    assert.equal(termination.workflow.deployment.id, 'vm');
     assert.deepEqual(logs, []);
 });
 

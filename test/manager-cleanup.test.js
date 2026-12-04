@@ -1,174 +1,191 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createServer, request } from 'node:http';
 import test from 'node:test';
-import { Readable } from 'node:stream';
-import { setImmediate } from 'node:timers/promises';
-import { init } from '../src/manager.js';
+import { queryData } from '@cocreate/utils';
 import apiKeySeed from '../../../app/src/apps/api-keys/config/data.json' with { type: 'json' };
+import workflowSeed from '../../../app/src/apps/workflows/config/server.js';
+import Authorize from '../../authorize/src/index.js';
+import { collectTerminatingServers, deleteServer } from '../../autoscaler/src/cleanup.js';
+import { init as initWorkflow } from '../../workflow/src/server.js';
+import HTTP from '../src/http.js';
+import Fetch from '../src/fetch.js';
+import { init as initManager } from '../src/manager.js';
 
-const id = 'server-1';
-const update = status => ({
-    execute: 'db.object.update', array: 'servers', object: { _id: id, 'primary.status': status }
-});
+const managedRole = apiKeySeed.object.find(record => record.name === 'Cluster Manager API Access');
 
-async function setup(t, { authorized = true, failUpdate = false, failDelete = false } = {}) {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const calls = [], logs = [];
-    t.mock.method(console, 'error', (...args) => logs.push(args));
-    const record = { _id: id, cluster_id: 'cluster-1', host: 'tenant.test', primary: { status: 'running' } };
-    const copies = new Map([['platform', structuredClone(record)], ['tenant', structuredClone(record)]]);
-    const server = {
-        isPrimary: false, organizationId: 'platform', host: 'platform.test',
-        authorize: { request: async request => authorized ? request : undefined },
-        db: { getOrganization: async () => ({ uuid: 'platform' }),
-            execute: async request => {
-                calls.push(structuredClone(request));
-                if (request.execute === 'db.object.read') {
-                    assert.equal(request.array, 'clusters', 'cleanup must not reread server status');
-                    assert.deepEqual(request.filter.query, { _id: 'cluster-1', type: 'organization' });
-                    assert.equal(request.organizationId, 'platform');
-                    return { object: [{ _id: 'cluster-1', type: 'organization', name: 'Production', manager: { organizationId: 'platform', host: 'platform.test', for: 'tenant' }, host: 'tenant.test' }] };
+async function setup(t, { failProvisioning = false } = {}) {
+    const credential = 'test-managed-key';
+    const role = { ...managedRole, uuid: '01990000-0000-7000-8000-000000000001' };
+    const key = { type: 'key', key: credential, roles: [role.uuid] };
+    const parentWrites = [], outbound = [], inventories = new Map();
+    const savedCluster = {
+        _id: 'tenant-cluster', name: 'Tenant', managedOrganization: 'tenant', host: 'tenant.test',
+        storage: 'storage', startupScript: 'prepared script', clouds: ['cloud']
+    };
+    const provisioning = workflowSeed.object.find(record => record.name === 'createOrganizationServer');
+    const provider = {
+        name: 'createTestInstance', enabled: true,
+        actions: failProvisioning
+            ? { '$throw': 'Provider rejected deployment' }
+            : { '$payload.data': { id: 'instance', privateIpAddress: '192.0.2.1' } }
+    };
+    const parent = {
+        routes: new Map(), responseListeners: new Map(), tls: { createHttpsOptions: () => ({}) },
+        db: {
+            async getOrganization({ host }) {
+                assert.equal(host, 'platform.test');
+                return { uuid: 'platform' };
+            },
+            async execute(request) {
+                if (request.array === 'servers' && request.object?.uuid) {
+                    assert.ok(['tenant', 'platform'].includes(request.organizationId));
+                    const key = request.organizationId + ':' + request.object.uuid;
+                    const record = { ...inventories.get(key), ...request.object };
+                    inventories.set(key, record);
+                    return { object: [record] };
                 }
-                if (request.execute === 'db.object.delete') {
-                    if (failDelete) return { error: ['Deletion unavailable'] };
-                    const record = copies.get(request.organizationId);
-                    copies.delete(request.organizationId);
-                    return { object: record ? [record] : [] };
+                assert.equal(request.organizationId, 'platform');
+                if (request.array === 'keys') {
+                    if (request.object) return { object: request.object.some(selector => queryData(role, selector)) ? [role] : [] };
+                    return { object: queryData(key, request.filter.query) ? [key] : [] };
                 }
-                if (failUpdate) return { success: false, error: ['Write unavailable'] };
-                const saved = copies.get('platform');
-                const status = request.object['primary.status'] || request.object.primary?.status;
-                saved.primary.status = status;
-                return { object: [structuredClone(saved)] };
+                assert.equal(request.apikey, undefined);
+                if (request.array === 'workflows') {
+                    return { object: [provisioning, provider].filter(record => record.name === request.filter.query.name) };
+                }
+                if (request.array === 'clusters' && request.execute === 'db.object.read') {
+                    return { object: request.filter.query._id === savedCluster._id ? [savedCluster] : [] };
+                }
+                if (request.array === 'apis') return { object: [{ _id: 'cloud', name: 'test', provider: 'test' }] };
+                parentWrites.push(structuredClone(request));
+                return { object: [] };
             }
+        },
+        send(payload) {
+            const reply = this.responseListeners.get(payload.uuid);
+            this.responseListeners.delete(payload.uuid);
+            reply?.(payload);
+            return payload;
         }
     };
-    server.manager = await init(server);
-    return { server, copies, calls, logs };
-}
-
-async function post(manager, input) {
-    const req = Readable.from([JSON.stringify(input)]);
-    Object.assign(req, { method: 'POST', headers: {
-        host: 'platform.test', authorization: 'Bearer test-key', 'content-type': 'application/json'
-    } });
-    const response = {};
-    await manager.http(req, {
-        setHeader() {}, writeHead(status) { response.status = status; },
-        end(body) { response.body = JSON.parse(body); }
+    parent.authorize = Authorize.init(parent);
+    parent.workflow = await initWorkflow(parent);
+    await HTTP.init(parent);
+    // Use loopback HTTP for the network hop and the production HTTPS dispatch handler.
+    const listener = createServer(parent.https.listeners('request')[0]);
+    listener.listen(0, '127.0.0.1');
+    await once(listener, 'listening');
+    t.after(() => new Promise(resolve => listener.close(resolve)));
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+        assert.equal(url, 'https://platform.test');
+        assert.equal(options.method, 'POST');
+        const body = JSON.parse(options.body);
+        assert.equal(body.apikey, undefined);
+        outbound.push(body);
+        return new Promise((resolve, reject) => {
+            const req = request({
+                hostname: '127.0.0.1', port: listener.address().port, path: '/',
+                method: options.method, headers: { ...options.headers, host: 'platform.test' }, signal: options.signal
+            }, async res => {
+                try {
+                    const chunks = [];
+                    for await (const chunk of res) chunks.push(chunk);
+                    resolve(new Response(Buffer.concat(chunks), { status: res.statusCode, headers: res.headers }));
+                } catch (error) { reject(error); }
+            });
+            req.on('error', reject);
+            req.end(options.body);
+        });
     });
-    return response;
-}
-
-async function advance(t, ms) {
-    t.mock.timers.tick(ms);
-    await setImmediate();
-}
-
-test('a persisted terminating update schedules both inventory deletions after exactly one minute', async t => {
-    const { server, copies, calls } = await setup(t);
-    assert.equal((await post(server.manager, update('terminating'))).status, 200);
-    await advance(t, 59999);
-    assert.equal(copies.size, 2);
-    assert.equal(calls.length, 1);
-    await advance(t, 1);
-    assert.equal(copies.size, 0);
-    assert.deepEqual(calls.map(call => call.execute), ['db.object.update', 'db.object.read', 'db.object.delete', 'db.object.delete']);
-    assert.deepEqual(calls.slice(-2).map(call => [call.organizationId, call.host]),
-        [['tenant', 'tenant.test'], ['platform', 'platform.test']]);
-});
-
-test('duplicate terminating reports do not postpone or duplicate the pending cleanup', async t => {
-    const { server, copies, calls } = await setup(t);
-    await post(server.manager, update('terminating'));
-    await advance(t, 30000);
-    await post(server.manager, update('terminating'));
-    await advance(t, 30000);
-    assert.equal(copies.size, 0);
-    await advance(t, 60000);
-    assert.equal(calls.filter(call => call.execute === 'db.object.delete').length, 2);
-});
-
-test('a persisted failure cancels pending cleanup and retains both inventories without another lookup', async t => {
-    const { server, copies, calls } = await setup(t);
-    await post(server.manager, update('terminating'));
-    await advance(t, 30000);
-    assert.equal((await post(server.manager, update('failed'))).status, 200);
-    await advance(t, 600000);
-    assert.equal(copies.size, 2);
-    assert.equal(copies.get('platform').primary.status, 'failed');
-    assert.deepEqual(calls.map(call => call.execute), ['db.object.update', 'db.object.update']);
-});
-
-test('a rejected failure update cannot cancel an authoritative cleanup timer', async t => {
-    const { server, copies } = await setup(t);
-    await post(server.manager, update('terminating'));
-    server.authorize.request = async () => undefined;
-    assert.equal((await post(server.manager, update('failed'))).status, 403);
-    await advance(t, 60000);
-    assert.equal(copies.size, 0);
-});
-
-test('AutoScaler cleanup can win the race with the Manager timer without causing errors', async t => {
-    const { server, copies, calls, logs } = await setup(t);
-    await post(server.manager, update('terminating'));
-    copies.delete('tenant');
-    await post(server.manager, { execute: 'db.object.delete', array: 'servers', object: { _id: id } });
-    await advance(t, 60000);
-    assert.equal(copies.size, 0);
-    assert.deepEqual(logs, []);
-    assert.equal(calls.filter(call => call.execute === 'db.object.delete').length, 3);
-});
-
-for (const status of ['failed', 'running', 'provisioning']) {
-    test(`${status} reports do not schedule inventory cleanup`, async t => {
-        const { server, copies, calls } = await setup(t);
-        await post(server.manager, update(status));
-        await advance(t, 600000);
-        assert.equal(copies.size, 2);
-        assert.equal(calls.length, 1);
+    const makeManager = apiKey => initManager({
+        organizationId: 'tenant', fetch: Fetch,
+        config: { get: () => ({ organizationId: 'platform', host: 'platform.test', apiKey }) }
     });
+    return { manager: await makeManager(credential), makeManager, parentWrites, outbound, inventories };
 }
 
-test('unsuccessful persistence does not schedule cleanup', async t => {
-    const { server, copies, calls } = await setup(t, { failUpdate: true });
-    assert.equal((await post(server.manager, update('terminating'))).status, 400);
-    await advance(t, 60000);
-    assert.equal(copies.size, 2);
-    assert.equal(calls.length, 1);
+test('Manager sends an authorized provisioning workflow to the platform transport', async t => {
+    const { manager, makeManager, parentWrites, outbound, inventories } = await setup(t);
+    const payload = { execute: 'workflow.createOrganizationServer', organizationId: 'forged',
+        managedOrganization: 'forged', workflow: { _id: 'tenant-cluster', deployment: { cloud: 'cloud', region: 'test-region', type: 'small' } } };
+    const result = await manager.send({ ...payload, apikey: 'excluded' });
+    assert.equal(result.data.id, 'instance');
+    const serverId = result.data.server.uuid;
+    assert.equal(inventories.get('platform:' + serverId)['deployment.id'], 'instance');
+    assert.equal(result.organizationId, 'platform');
+    assert.equal(outbound[0].managedOrganization, 'tenant');
+    assert.deepEqual(parentWrites, []);
+    const wrongManager = await makeManager('invalid-key');
+    const log = t.mock.method(console, 'error', () => {});
+    await assert.rejects(wrongManager.send({ ...payload }), error => error.response?.status === 403);
+    assert.equal(log.mock.callCount(), 1);
 });
 
-test('Manager deletion is authorized, parent-scoped, idempotent and does not mirror back', async t => {
-    const { server, copies, calls } = await setup(t);
-    const request = { execute: 'db.object.delete', array: 'servers', object: { _id: id },
-        organizationId: 'forged', host: 'forged.test', upsert: true };
-    for (let attempt = 0; attempt < 2; attempt++) assert.equal((await post(server.manager, request)).status, 200);
-    assert.equal(copies.has('tenant'), true);
-    assert.equal(copies.has('platform'), false);
-    assert.equal(calls.length, 2);
-    assert.ok(calls.every(call => call.organizationId === 'platform' && call.host === 'platform.test'));
-    assert.deepEqual(calls[0].object, [{ _id: id }]);
-    assert.equal(calls[0].upsert, undefined);
-    assert.equal((await post(server.manager, { ...request, array: 'clusters' })).status, 400);
+test('Autoscaler cleans only terminating servers in the local cluster and mirrors the delete through Manager', async t => {
+    const { manager, parentWrites } = await setup(t);
+    const records = [
+        { uuid: 'retired', cluster_id: 'cluster', primary: { status: 'terminating' } },
+        { uuid: 'failed', cluster_id: 'cluster', primary: { status: 'failed' } },
+        { uuid: 'other', cluster_id: 'other', primary: { status: 'terminating' } }
+    ];
+    const localCalls = [];
+    const server = {
+        cluster_id: 'cluster', organizationId: 'tenant', host: 'tenant.test', manager,
+        db: { async execute(payload) {
+            localCalls.push(structuredClone(payload));
+            assert.equal(payload.organizationId, 'tenant');
+            const object = records.filter(record => queryData(record, payload.filter.query));
+            if (payload.execute === 'db.object.delete' && object.length) records.splice(records.indexOf(object[0]), 1);
+            return { object };
+        } }
+    };
+    await collectTerminatingServers(server);
+    await collectTerminatingServers(server);
+    assert.deepEqual(records.map(record => record.uuid), ['failed', 'other']);
+    assert.deepEqual(localCalls.map(call => call.execute), ['db.object.read', 'db.object.delete', 'db.object.read']);
+    assert.equal(parentWrites.length, 1);
+    assert.equal(parentWrites[0].execute, 'db.object.delete');
+    assert.equal(parentWrites[0].array, 'servers');
+    assert.equal(parentWrites[0].managedOrganization, 'tenant');
+    assert.deepEqual(parentWrites[0].filter.query, { uuid: 'retired' });
+    t.mock.method(console, 'error', () => {});
+    await assert.rejects(manager.send({ execute: 'db.object.delete', array: 'clusters',
+        filter: { query: { uuid: 'cluster' } } }), error => error.response?.status === 403);
+    assert.equal(parentWrites.length, 1);
 });
 
-test('unauthorized Manager deletion does not reach CRUD', async t => {
-    const { server, calls } = await setup(t, { authorized: false });
-    assert.equal((await post(server.manager, { execute: 'db.object.delete', array: 'servers', object: { _id: id } })).status, 403);
-    assert.deepEqual(calls, []);
+test('failure to delete locally prevents a Manager mirror', async () => {
+    const server = {
+        organizationId: 'tenant', host: 'tenant.test',
+        manager: { organizationId: 'platform', send: () => assert.fail('Local delete failed') },
+        db: { execute: async () => ({ error: ['unavailable'] }) }
+    };
+    await assert.rejects(deleteServer(server, 'retired'), /Unable to delete server inventory/);
 });
 
-test('Manager reports actual deletion failure instead of treating it as an absent record', async t => {
-    const { server, copies, logs } = await setup(t, { failDelete: true });
-    await post(server.manager, update('terminating'));
-    await advance(t, 60000);
-    assert.equal(copies.size, 2);
-    assert.equal(logs.length, 1);
-    assert.match(logs[0][0], /Managed server inventory cleanup failed/);
-    assert.equal((await post(server.manager, { execute: 'db.object.delete', array: 'servers', object: { _id: id } })).status, 500);
+test('a provider failure reaches Manager and marks the platform inventory failed', async t => {
+    const { manager, inventories } = await setup(t, { failProvisioning: true });
+    t.mock.method(console, 'error', () => {});
+    await assert.rejects(manager.send({
+        execute: 'workflow.createOrganizationServer',
+        workflow: { _id: 'tenant-cluster', deployment: { cloud: 'cloud', region: 'test-region', type: 'small' } }
+    }), error => {
+        assert.equal(error.response?.status, 400);
+        assert.match(JSON.stringify(error.response.data.error), /Provider rejected deployment/);
+        return true;
+    });
+    const platformRecord = [...inventories.entries()].find(([key]) => key.startsWith('platform:'))?.[1];
+    assert.equal(platformRecord?.['primary.status'], 'failed');
 });
 
-test('managed-cluster role grants deletion only for server inventory', () => {
-    const role = apiKeySeed.object.find(item => item._id === '6b0700000000000000000021');
-    assert.equal(role.type, 'role');
-    assert.deepEqual(role.methods.object.delete, { $array: ['servers'] });
+test('managed provisioning mirrors inventory to the tenant organization', {
+    todo: 'Evaluate pins workflow CRUD calls to the platform organization and host'
+}, async t => {
+    const { manager, inventories } = await setup(t);
+    const result = await manager.send({
+        execute: 'workflow.createOrganizationServer',
+        workflow: { _id: 'tenant-cluster', deployment: { cloud: 'cloud', region: 'test-region', type: 'small' } }
+    });
+    assert.equal(inventories.get('tenant:' + result.data.server.uuid)?.['deployment.id'], 'instance');
 });

@@ -32,11 +32,14 @@ function fixture({ failCompletion = false, failLocal = false } = {}) {
             if (request.execute === 'db.object.create') {
                 if (failLocal) return { error: ['offline'] };
                 if (reservations.has(request.object._id)) return { error: ['duplicate'] };
-                reservations.set(request.object._id, structuredClone(request.object));
-                return { object: [request.object] };
+                const record = { ...request.object, uuid: "reservation-" + request.object._id };
+                reservations.set(request.object._id, record);
+                return { object: [record] };
             }
             if (request.execute === 'db.object.read') return { object: [...reservations.values()] };
-            reservations.delete(request.object[0]._id); return { object: [] };
+            const claim = [...reservations.values()].find(record => record.uuid === request.object[0].uuid);
+            if (claim) reservations.delete(claim._id);
+            return { object: claim ? [claim] : [] };
         } }
     };
     return { server, entry: structuredClone(template), cluster, reservations, requests, mirrored };

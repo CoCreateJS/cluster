@@ -27,7 +27,12 @@ mesh secret, while the application sockets keep their own authorization.
 
 The wrapper publishes the original application envelope through
 `SocketServer.send()`. It preserves the caller's broadcast and awareness
-fields. Explicit server targets resolve to peer clients. The platform
+fields. Explicit server targets resolve to peer clients within the organization.
+`server.send()` discovers across the local node and connected peers, while
+direct `server.cluster.send()` discovers among connected peers. Both support
+the [destination selectors](../../../README.md#targeting-matrix--routing-directives).
+Worker expressions resolve before publication, and worker discovery runs at
+each destination server against its local worker inventory. The platform
 connection also carries control envelopes without a tenant organization ID.
 
 The Socket Client facade uses the existing `onMessage()` decoder and

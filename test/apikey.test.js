@@ -31,6 +31,7 @@ function setup(options = {}) {
             return options.response ?? { object: [{ key: 'test-only-upload-key' }] };
         } }
     };
+    server.config = config.init(server);
     return { server, state };
 }
 
@@ -43,7 +44,7 @@ test('primary fetches its own organization key and persists it through real Conf
         execute: 'db.object.read', organizationId: 'node-org', host: 'node.example.com', array: 'keys',
         filter: {
             query: { type: 'key', admin: { $in: [true, 'true', 1, '1'] } },
-            key: { key: 1 }, sort: { _id: 1 }, limit: 1
+            key: { key: 1 }, sort: [{ key: 'uuid', direction: 'asc' }], limit: 1
         }
     });
     assert.equal(config.get('apikey'), 'test-only-upload-key');

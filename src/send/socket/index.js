@@ -2,6 +2,9 @@
 import { readFile } from 'node:fs/promises';
 import { SocketMeshInbound } from './inbound.js';
 import { SocketMeshOutbound } from './outbound.js';
+import {
+    discoversDestinations, evaluateDestinations, hasDestinationExpression, normalizeDestinations, selectDestinations
+} from '../destinations.js';
 
 export class SocketMesh {
     constructor(server, options = {}) {
@@ -82,10 +85,23 @@ export class SocketMesh {
         this.inbound.closeOrganization(organizationId);
     }
 
-    send(payload) {
+    getDestinationIds(payload) {
+        return this.started ? this.inbound.getDestinationIds(payload) : [];
+    }
+
+    async send(payload) {
         if (this.server.isPrimary === false) return this.server.send(payload);
         if (!this.started || !payload?.execute) return;
         if (!payload.serverId) payload = { ...payload, serverId: this.server.id };
+        if (hasDestinationExpression(payload.server) || hasDestinationExpression(payload.worker)) {
+            payload = await evaluateDestinations(this.server, payload);
+        }
+        payload = normalizeDestinations(payload);
+        if (discoversDestinations(payload.server)) {
+            const candidates = await this.getDestinationIds(payload);
+            payload = { ...payload, server: selectDestinations(payload.server, candidates) };
+        }
+        if (payload.server === null || payload.worker === null) return;
         if (payload.serverId === this.server.id && payload.organizationId &&
             payload.success !== false && !payload.error && Array.isArray(payload.awareness) &&
             /\.(create|read|update|delete)$/.test(payload.execute)) {

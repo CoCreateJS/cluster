@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Http from 'node:http';
-import config from '@cocreate/config';
 
 let moduleId = 0;
 
@@ -16,11 +15,10 @@ async function setup(t) {
             }
         }
     });
-    t.mock.method(config, 'get', async () => undefined);
-    t.mock.method(config, 'query', async () => undefined);
     t.mock.method(Http, 'createServer', () => ({ listen() {}, close() {} }));
     const { default: State, triggerGlobalShutdown } = await import(`../src/state.js?test=${++moduleId}`);
     const server = {
+        config: { get() {}, async query() {} },
         id: 'server-1', isPrimary: true, isWorker: true, organizationId: 'platform', host: 'platform.test',
         on() {}, workers: new Map(),
         db: { execute: async request => { if (request.execute === 'db.object.read') return { object: [] }; order.push('persist'); return { object: [request.object] }; } },
@@ -67,7 +65,7 @@ for (const status of ['failed', 'terminating']) {
         assert.ok(order.includes('shutdown-workers'));
         assert.equal(requests.length, 2);
         assert.ok(requests.every(request => request.execute === 'db.object.read'));
-        assert.equal(requests[0].filter.query._id, server.id);
+        assert.equal(requests[0].filter.query.uuid, server.id);
     });
 }
 

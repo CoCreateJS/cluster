@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import config from '@cocreate/config';
 
 let moduleId = 0;
 async function setup(t) {
@@ -13,12 +12,11 @@ async function setup(t) {
             for (const listener of process.listeners(signal))
                 if (!previous.get(signal).includes(listener)) process.removeListener(signal, listener);
     });
-    t.mock.method(config, 'get', () => undefined);
-    t.mock.method(config, 'query', async () => undefined);
     t.mock.method(process, 'exit', code => order.push(`exit:${code}`));
     const stateModule = await import(`../src/state.js?worker-test=${++moduleId}`);
     const server = {
-        isPrimary: false, workerId: 1, organizationId: 'platform',
+        config: { get() {}, async query() {} },
+        id: 'worker-node', isPrimary: false, workerId: 1, organizationId: 'platform',
         on: (name, listener) => events.set(name, listener),
         closeEdgeListeners: () => order.push('cordon'),
         socket: { destroyAll: () => order.push('drain') },

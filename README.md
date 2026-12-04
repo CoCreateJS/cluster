@@ -298,8 +298,8 @@ travel through IPC, the peer transport, and local client delivery.
 | Envelope fields | Routing role |
 | --- | --- |
 | `serverId`, `workerId`, `clusterId` | Origin. `server.send()` fills missing local IDs and preserves existing values. |
-| `server`, `worker`, `cluster` | Destination. Each accepts a single ID or a list of IDs. |
-| `organizationId`, `awareness` | Scope. IPC selects workers currently serving the organization and narrows CRUD mutations by awareness when supplied. Worker Socket Server applies client awareness and recipient authorization. |
+| `server`, `worker`, `cluster` | Destination. See the [targeting matrix](#targeting-matrix--routing-directives) for server and worker selectors. `cluster` accepts an ID or a list of IDs. |
+| `organizationId`, `awareness` | Scope. IPC selects workers currently serving the organization and uses awareness for discovery and existing untargeted CRUD mutation routing. Worker Socket Server applies client awareness and recipient authorization. |
 | `broadcast`, `primary` | Delivery options. For messages outside organization routing, `broadcast` enables worker delivery when no worker is targeted. `primary: false` suppresses execution on the primary. Inter-node forwarding has its own origin and destination checks. |
 | `uuid`, `response` | Request correlation. IPC replies marked `response: true` complete pending requests. |
 
@@ -572,7 +572,6 @@ server.send({
 the host and therefore should be exposed only through an authorized control
 surface with explicit confirmation.
 
-`server`, `cluster`, and `worker` accept either one value or an array of values.
 Broadcasting is opt-in: set `broadcast: true` only when a message should reach
 all eligible targets. An explicit `worker` target takes precedence over
 broadcast worker selection.
@@ -603,12 +602,34 @@ server.cluster.send({
 
 ## Targeting Matrix & Routing Directives
 
-| Target | Example |
+Both `server` and `worker` accept the same selector forms. Servers use UUIDs.
+Workers also accept their existing numeric IDs.
+
+| Selector value | Delivery |
 | --- | --- |
-| Single server | `{ server: "server_b_id" }` |
-| Multiple servers | `{ server: ["server_b_id","server_c_id"] }` |
-| Worker | `{ server: "server_b_id", worker: 2 }` |
-| Broadcast | `{ broadcast: true }` |
+| Property omitted | Use existing routing for that destination type. |
+| `""` | Select the first eligible destination. |
+| `[]` | Select all eligible destinations. |
+| `"uuid"` | Select the specified destination. |
+| `["uuid1", "uuid2"]` | Select the specified destinations. |
+| `"$expression"` | Await the expression and use the first returned ID. |
+| `["$expression", "uuid"]` | Combine returned IDs and explicit IDs, removing duplicates. |
+
+Discovery uses supplied awareness references within the organization. With no
+usable references, it uses the existing scoped inventories. A matching local
+server comes first, followed by connected peers. Each selected server resolves
+worker discovery against its own eligible workers. Discovery with no matches
+delivers to zero destinations of that type. Explicit IDs and IDs returned by
+expressions bypass awareness discovery for that selector. Organization scope
+and client authorization still apply.
+
+Trusted server code can use destination expressions with the same evaluator and
+payload context as expression based event matching. The HTTP transport rejects
+caller supplied destination expressions. The originating coordinator
+awaits expressions before delivery, so a peer receives the resulting IDs. For
+example, `{ server: "$payload.destination", worker: [] }` selects one server
+and discovers its eligible workers. The origin fields `serverId` and `workerId`
+continue to identify the sender.
 
 ---
 

@@ -1,6 +1,7 @@
 import { serverIdentity } from '@cocreate/utils';
 import { SocketClient } from '@cocreate/socket/client';
 import { isIP } from 'node:net';
+import { discoversDestinations, hasDestinationExpression } from '../destinations.js';
 
 const connectionEvents = new Set(['connect', 'disconnect', 'defer', 'heartbeat', 'ping', 'pong', 'Access Denied']);
 
@@ -64,6 +65,7 @@ export class SocketMeshOutbound {
         client.clientInfo = {
             ...this.client.clientInfo,
             meshServerId: this.server.id,
+            meshClusterId: this.server.cluster_id,
             meshSecret: this.experiment.secret
         };
         client.create = options => {
@@ -79,6 +81,9 @@ export class SocketMeshOutbound {
             if (connection.closed || !payload?.execute || connectionEvents.has(payload.execute) ||
                 payload.serverId !== id ||
                 (payload.organizationId ?? this.server.organizationId) !== organizationId) return;
+            // A peer publication carries resolved server IDs and literal worker IDs or worker discovery.
+            if (discoversDestinations(payload.server) || hasDestinationExpression(payload.server) ||
+                hasDestinationExpression(payload.worker)) return;
             return this.server.send(payload);
         };
         try {

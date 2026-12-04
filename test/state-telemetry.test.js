@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { EventEmitter } from 'node:events';
-import Config from '@cocreate/config';
 
 let moduleId = 0;
 
@@ -15,18 +14,16 @@ test('worker State applies configured proxy and cordon thresholds from local tel
         }
     });
 
-    t.mock.method(Config, 'get', async () => undefined);
     let queryOptions;
     const db = { execute: async () => ({}) };
-    t.mock.method(Config, 'query', async (options, queryCrud) => {
-        queryOptions = options;
-        assert.equal(queryCrud, db);
+    const config = { get() {}, async query(type) {
+        queryOptions = type;
         return {
             enabled: true,
             proxy: { memory: { on: 75, off: 60 } },
             cordon: { memory: { on: 90, off: 85 } }
         };
-    });
+    } };
 
     const { default: State } = await import(`../src/state.js?telemetry-test=${++moduleId}`);
     const server = new EventEmitter();
@@ -38,7 +35,7 @@ test('worker State applies configured proxy and cordon thresholds from local tel
         organizationId: 'org-1',
         host: 'server.example',
         cluster_id: 'cluster-1',
-        db,
+        db, config,
         send: () => {},
         closeEdgeListeners: () => {},
         restoreEdgeListeners: () => {},
@@ -46,8 +43,7 @@ test('worker State applies configured proxy and cordon thresholds from local tel
     });
     server.state = await State.init(server);
 
-    assert.equal(queryOptions.type, 'state');
-    assert.equal(queryOptions.worker, 1);
+    assert.equal(queryOptions, 'state');
     assert.equal(server.state.config.proxy.memory.on, 75);
 
     server.emit('telemetry', { data: {

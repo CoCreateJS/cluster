@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import cluster from 'node:cluster';
 import tls from 'node:tls';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
@@ -9,6 +10,7 @@ import { SocketClient } from '@cocreate/socket/client';
 import { createSelfSignedCert } from '@cocreate/tls';
 import { createUpdate, queryData, uuid } from '@cocreate/utils';
 import { SocketMesh } from '../src/send/index.js';
+import IPC from '../src/send/ipc.js';
 
 async function until(predicate) {
     for (let i = 0; i < 150; i++) {
@@ -38,7 +40,7 @@ test('Socket mesh publishes and receives original envelopes, with awareness and 
         const received = [];
         const client = Object.assign(Object.create(SocketClient), { clientId });
         const server = Object.assign(new EventEmitter(), {
-            id, ip, host: ip, isPrimary: true, organizationId: platform,
+            id, ip, host: ip, isPrimary: true, organizationId: platform, cluster_id: 'test-cluster',
             config: { get() {}, prompt() {} },
             state: { getServerObject: data => ({
                 execute: 'db.object.update', array: 'servers', object: { uuid: id, ...data }
@@ -112,6 +114,71 @@ test('Socket mesh publishes and receives original envelopes, with awareness and 
     await first.mesh.send(prepared);
     await until(() => second.received.length === 4);
     assert.deepEqual(second.received[3].object, { label: '東京 🗼', created, binary });
+
+    const evaluations = [];
+    first.server.evaluate = async ({ executeAST }) => {
+        await delay(5);
+        evaluations.push(executeAST);
+        return executeAST === '$peer' ? [second.server.id, second.server.id] : '2';
+    };
+    for (const [server, awareness, expected] of [
+        ['', undefined, second.server.id],
+        [[], ['record-key'], [second.server.id]],
+        [second.server.id, ['missing'], second.server.id],
+        [['$peer', second.server.id], ['missing'], [second.server.id]],
+        ['$peer', undefined, second.server.id]
+    ]) {
+        const count = second.received.length;
+        await first.mesh.send({ execute: 'db.object.update', organizationId: tenant, cluster: 'test-cluster',
+            server, worker: '$worker', awareness });
+        await until(() => second.received.length === count + 1);
+        assert.deepEqual(second.received[count].server, expected);
+        assert.equal(second.received[count].worker, '2');
+        assert.equal(second.received[count].serverId, first.server.id);
+    }
+    assert.equal(evaluations.filter(value => value === '$peer').length, 2);
+    const count = second.received.length;
+    await first.mesh.send({ execute: 'db.object.read', organizationId: tenant, server: [], awareness: ['missing'] });
+    await first.mesh.send({ execute: 'db.object.read', organizationId: tenant, server: '', cluster: 'other-cluster' });
+    // Use a following publication as a barrier so an unexpected recipient cannot race the assertion.
+    await first.mesh.send({ execute: 'example.barrier', organizationId: tenant, server: second.server.id, worker: [] });
+    await until(() => second.received.length > count);
+    assert.equal(second.received[count].execute, 'example.barrier');
+    assert.deepEqual(second.received[count].worker, []);
+
+    const deliveries = [];
+    const worker = { id: 2, process: { send(bytes) {
+        const message = decode(bytes, { operators: false });
+        deliveries.push(message);
+        cluster.emit('message', worker, encode({ ...message, response: true }, { operators: false }));
+    } } };
+    const listenerSets = [[cluster, 'message'], [cluster, 'exit'], [process, 'orgConnected'], [process, 'orgDisconnected']]
+        .map(([emitter, event]) => [emitter, event, new Set(emitter.listeners(event))]);
+    t.after(() => {
+        for (const [emitter, event, previous] of listenerSets) {
+            for (const listener of emitter.listeners(event)) {
+                if (!previous.has(listener)) emitter.off(event, listener);
+            }
+        }
+    });
+    Object.assign(first.server, { workers: new Map(), cluster: first.mesh });
+    Object.assign(second.server, {
+        workers: new Map([[worker.id, worker]]),
+        organizationWorkers: new Map([[tenant, new Set([worker.id])]])
+    });
+    first.server.send = IPC.init(first.server, new Map());
+    second.server.send = IPC.init(second.server, new Map());
+    await first.server.send({ execute: 'db.object.read', organizationId: tenant, cluster: 'test-cluster',
+        server: '', worker: [], awareness: ['record-key'] });
+    // Server awareness and worker awareness are separate indexes on the destination.
+    second.server.workers.awareness = new Map([[tenant, new Map([['worker-ref', new Set([2])]])]]);
+    await first.server.send({ execute: 'db.object.read', organizationId: tenant, cluster: 'test-cluster',
+        server: '$peer', worker: '', awareness: ['worker-ref'] });
+    await until(() => deliveries.length > 0);
+    assert.equal(deliveries.length, 1);
+    assert.equal(deliveries[0].server, second.server.id);
+    assert.equal(deliveries[0].worker, worker.id);
+    assert.equal(deliveries[0].serverId, first.server.id);
 
     first.mesh.closeOrganization(tenant);
     second.mesh.closeOrganization(tenant);

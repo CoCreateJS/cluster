@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import config from '@cocreate/config';
 import { init } from '../src/manager.js';
 import Fetch from '../src/fetch.js';
 
 test('manager sends in platform scope with a trusted managed organization reference', async t => {
-    t.mock.method(config, 'get', () => ({
+    const config = { get: () => ({
         organizationId: 'platform', host: 'platform.test', apiKey: 'bootstrap-managed-key'
-    }));
-    const server = { organizationId: 'tenant', fetch: Fetch };
+    }) };
+    const server = { config, organizationId: 'tenant', fetch: Fetch };
     const service = await init(server);
     assert.equal(server.manager, service);
     assert.equal(server.manager.organizationId, 'platform');
@@ -38,8 +37,8 @@ test('manager sends in platform scope with a trusted managed organization refere
 });
 
 test('the platform has no upstream manager connection', async t => {
-    t.mock.method(config, 'get', () => ({ organizationId: 'platform', host: 'platform.test' }));
-    const server = { organizationId: 'platform' };
+    const config = { get: () => ({ organizationId: 'platform', host: 'platform.test' }) };
+    const server = { config, organizationId: 'platform' };
     const service = await init(server);
     assert.equal(server.manager, undefined);
     assert.equal(server.manager, service);
@@ -48,8 +47,8 @@ test('the platform has no upstream manager connection', async t => {
 
 test('manager connection is frozen after its send method is attached', async t => {
     const managerConfig = { organizationId: 'platform', host: 'platform.test', apiKey: 'tenant-bootstrap-key' };
-    t.mock.method(config, 'get', () => managerConfig);
-    const server = { organizationId: 'tenant', fetch: Fetch };
+    const config = { get: () => managerConfig };
+    const server = { config, organizationId: 'tenant', fetch: Fetch };
     await init(server);
     assert.ok(Object.isFrozen(server.manager));
     for (const field of ['organizationId', 'host', 'apiKey', 'send']) {
@@ -74,8 +73,8 @@ test('manager connection is frozen after its send method is attached', async t =
 
 
 test('received error envelopes are returned to the caller', async t => {
-    t.mock.method(config, 'get', () => ({ organizationId: 'platform', host: 'platform.test', apiKey: 'key' }));
-    const server = { organizationId: 'tenant', fetch: Fetch };
+    const config = { get: () => ({ organizationId: 'platform', host: 'platform.test', apiKey: 'key' }) };
+    const server = { config, organizationId: 'tenant', fetch: Fetch };
     await init(server);
     const response = { error: ['provider unavailable'] };
     t.mock.method(globalThis, 'fetch', async () => Response.json(response));
@@ -83,9 +82,9 @@ test('received error envelopes are returned to the caller', async t => {
 });
 
 test('HTTP failures reject with the parsed response available', async t => {
-    t.mock.method(config, 'get', () => ({ organizationId: 'platform', host: 'platform.test', apiKey: 'key' }));
+    const config = { get: () => ({ organizationId: 'platform', host: 'platform.test', apiKey: 'key' }) };
     t.mock.method(console, 'error', () => {});
-    const server = { organizationId: 'tenant', fetch: Fetch };
+    const server = { config, organizationId: 'tenant', fetch: Fetch };
     await init(server);
     t.mock.method(globalThis, 'fetch', async () => Response.json({ error: ['forbidden'] }, { status: 403 }));
     await assert.rejects(server.manager.send({ execute: 'workflow.createOrganizationServer' }), error => {

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
 import cluster from 'node:cluster';
-import Config from '@cocreate/config';
 import { SocketClient, SocketServer } from '@cocreate/socket';
 import { encode, decode } from '@cocreate/coson';
 import IPC from '../src/send/ipc.js';
@@ -20,11 +19,10 @@ test('a real socket response uses server.send once and fans out without socket f
             for (const listener of cluster.listeners(event)) if (!listeners.includes(listener)) cluster.off(event, listener);
         }
     });
-    t.mock.method(Config, 'prompt', async () => ({}));
     const http = createServer();
     const peers = [], workers = [];
     const server = new EventEmitter();
-    Object.assign(server, { id: 'node', cluster_id: 'cluster', isPrimary: true, isWorker: true, workerId: 1, http,
+    Object.assign(server, { id: 'node', cluster_id: 'cluster', isPrimary: true, isWorker: true, workerId: 1, http, config: { get() {}, async prompt() {} },
         workers: new Map([[2, { id: 2, process: { isConnected: () => true, send: bytes => {
             const data = decode(bytes, { operators: false });
             workers.push(data);
@@ -38,11 +36,13 @@ test('a real socket response uses server.send once and fans out without socket f
     let calls = 0;
     server.send = data => { calls++; return route(data); };
     const manager = new SocketServer(server);
-    server.socket = manager.collection;
+    server.socket = manager;
     let completion;
-    manager.on('db.object.read', data => {
-        completion = server.send({ ...data, object: [{ _id: 'read-result' }] });
-    });
+    server.db = { execute(data) {
+        if (data.execute !== 'db.object.read') return;
+        completion = server.send({ ...data, object: [{ uuid: 'read-result' }] });
+        return completion;
+    } };
     let url;
     t.after(async () => {
         const client = SocketClient.get(url);
@@ -67,7 +67,7 @@ test('a real socket response uses server.send once and fans out without socket f
     const response = await SocketClient.send({ execute: 'db.object.read', host, organizationId: 'org',
         array: 'local-test', broadcast: false, broadcastSender: true });
     await completion;
-    assert.deepEqual(response.object, [{ _id: 'read-result' }]);
+    assert.deepEqual(response.object, [{ uuid: 'read-result' }]);
     assert.equal(calls, 1);
     assert.equal(peers.length, 1);
     assert.equal(workers.length, 1);
