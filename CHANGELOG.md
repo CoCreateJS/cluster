@@ -1,3 +1,42 @@
+# [4.0.0](https://github.com/CoCreateJS/cluster/compare/v3.0.1...v4.0.0) (2026-12-04)
+
+
+* feat!: use camelCase identity fields ([6ebf97f](https://github.com/CoCreateJS/cluster/commit/6ebf97fd4f531e26c156da0fcb153888c99361f7))
+
+
+### Bug Fixes
+
+* align cluster startup and config wiring ([78fe5ec](https://github.com/CoCreateJS/cluster/commit/78fe5eca4dd5886b340abbce64f53222bb367dd7))
+* align CRUD methods with DB namespace ([9bce180](https://github.com/CoCreateJS/cluster/commit/9bce180a64e947cb95e617a000ec6d0265746c49))
+* align mesh framing with shared segments ([ca4f5b4](https://github.com/CoCreateJS/cluster/commit/ca4f5b4a84b30293b4003de08c03a25b4c589aa2))
+* checkpoint CoCreateDB storage and module updates ([6a7e41c](https://github.com/CoCreateJS/cluster/commit/6a7e41cabf1d32722433f260bbcd715c0bfcf2dc))
+* **cluster:** load mesh security from config ([21d9572](https://github.com/CoCreateJS/cluster/commit/21d9572de1fa718c0e186511fc0aea07f304935e))
+* consolidate server routing and managed host startup ([ac5fd5f](https://github.com/CoCreateJS/cluster/commit/ac5fd5fd48db9b1bf164eff3b8708aab9e3d19d0))
+* improve socket transport framing and IPC ([284c9e9](https://github.com/CoCreateJS/cluster/commit/284c9e9edcf153392889175aa9090855723195fb))
+* include OAuth key identifier ([d553ea2](https://github.com/CoCreateJS/cluster/commit/d553ea24c85a4bc130ef969ca0560f67b6346a82))
+* serialize worker lifecycle IPC ([b8f67f6](https://github.com/CoCreateJS/cluster/commit/b8f67f6f0ff262acab51e791eb0195b41fa20444))
+* standardize execute database payloads ([8f6bf97](https://github.com/CoCreateJS/cluster/commit/8f6bf97eb9a74a9397d0a12d119e491b90965613))
+* update server dependencies and database behavior ([2631fd5](https://github.com/CoCreateJS/cluster/commit/2631fd59878320dece70d64b3350265e2df8127f))
+
+
+### Features
+
+* add mesh message queues and peer failure handling ([d160956](https://github.com/CoCreateJS/cluster/commit/d1609566f0ecf1cde5d80c2637fd2e9aecfd537b))
+* **cluster:** add built-in DNS service ([10b4910](https://github.com/CoCreateJS/cluster/commit/10b49106133c156e724d932bd6a6bdd39407ff2d))
+* **cluster:** add worker TCP proxy routing ([f1eda7f](https://github.com/CoCreateJS/cluster/commit/f1eda7f1af7fb5bef467660417194238100dc437))
+* **cluster:** resolve server and worker destinations ([37dcafb](https://github.com/CoCreateJS/cluster/commit/37dcafbee209fe6b3eabc37005e50d30ec0d6053))
+* **cluster:** route workers and peers by awareness ([0166676](https://github.com/CoCreateJS/cluster/commit/016667608ba637a56dc2265c61e635dd7f121905))
+* initialize KMS with server ([5683e41](https://github.com/CoCreateJS/cluster/commit/5683e41eb8c6d13124df377e4de765a38b0cf0ec))
+* resolve TCP config per connection ([4ced353](https://github.com/CoCreateJS/cluster/commit/4ced3531b5c3d771b8f666e01b7c1a5c36680598))
+* route OAuth requests ([8b2e9b0](https://github.com/CoCreateJS/cluster/commit/8b2e9b011e6a667f2f0dc1dfcceb0430e308bdeb))
+* serialize cluster IPC and mesh traffic ([cb58d28](https://github.com/CoCreateJS/cluster/commit/cb58d28359b71c95302f4b2ac63e3688c3651017))
+* synchronize DB inventories on peer connections ([2dae884](https://github.com/CoCreateJS/cluster/commit/2dae884dda46b435dfc1d3e7986bda55800f7691))
+
+
+### BREAKING CHANGES
+
+* Replace organization_id and user_id contracts with organizationId and userId.
+
 ## [3.0.1](https://github.com/CoCreateJS/cluster/compare/v3.0.0...v3.0.1) (2026-11-07)
 
 

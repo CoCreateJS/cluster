@@ -1,6 +1,6 @@
 {
   "name": "@cocreate/cluster",
-  "version": "3.0.1",
+  "version": "4.0.0",
   "description": "A secure, stateless, clustered headless server built for high-performance multi-tenancy, real-time collaboration, and sandboxed AST execution.",
   "keywords": [
     "stateless-server",
