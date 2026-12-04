@@ -6,10 +6,13 @@ dedicated HTTPS listener and peer connections. Workers use the same
 
 ## Configure peers
 
-Set `CLUSTER_SECRET` to the same value on participating nodes. With no
-secret configured, the primary does not open a peer listener. Use
-`MESH_TLS_CERT` and `MESH_TLS_KEY` on CoCreate Server to supply a certificate
-and private key, or use the per-IP self-signed certificate from CoCreate TLS.
+Set `CLUSTER_SECRET` to the same value on participating nodes. Cluster reads it
+through CoCreate Config, along with `MESH_PORT`, `MESH_TLS_CERT` and
+`MESH_TLS_KEY`. Config supports project and global configuration files and
+environment values. With no secret configured, the primary does not open a
+peer listener. Supply certificate and key paths together, or use the per-IP
+self-signed certificate from CoCreate TLS.
+The secret is checked as WebSocket connection metadata after TLS is established.
 Each node dials the IP in the discovered server record and verifies TLS.
 For private or self-signed certificates, configure Node's trust bundle with
 `NODE_EXTRA_CA_CERTS` before startup. Use `MESH_PORT` to override port 8090.

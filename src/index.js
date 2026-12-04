@@ -141,7 +141,7 @@ export class CoCreateServer {
             'serverId': ''
         });
 
-        this.organizationId = this.uuid || config.organizationId || null;
+        this.organizationId = this.organizationId || config.organizationId || null;
         this.host = config.host || null;
 
         if (this.isPrimary) {

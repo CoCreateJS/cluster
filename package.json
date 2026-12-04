@@ -46,6 +46,7 @@
   "dependencies": {
     "@cocreate/coson": "^1.0.0",
     "@cocreate/socket": "^3.0.1",
+    "@cocreate/tls": "^2.0.2",
     "@cocreate/utils": "^2.0.2",
     "ws": "^8.21.0"
   }

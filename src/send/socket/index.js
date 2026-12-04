@@ -1,12 +1,13 @@
 /** Primary-owned mesh transport using CoCreate Socket. */
+import { readFile } from 'node:fs/promises';
 import { SocketMeshInbound } from './inbound.js';
 import { SocketMeshOutbound } from './outbound.js';
 
 export class SocketMesh {
     constructor(server, options = {}) {
         this.server = server;
-        this.port = Number(options.port ?? process.env.MESH_PORT ?? 8090);
-        this.secret = options.secret ?? process.env.CLUSTER_SECRET;
+        this.port = options.port;
+        this.secret = options.secret;
         this.discoveryInterval = options.discoveryInterval ?? 15000;
         this.organizations = new Set();
         this.onOrganizationConnected = ({ organizationId }) => this.openOrganization(organizationId);
@@ -21,12 +22,16 @@ export class SocketMesh {
 
     async start() {
         if (this.started) return this;
+        this.secret ??= this.server.config.get('CLUSTER_SECRET');
         if (!this.secret) {
             console.warn('[@cocreate/server-mesh] Set CLUSTER_SECRET to enable peer connections.');
             return this;
         }
+        if (typeof this.secret !== 'string') throw new TypeError('CLUSTER_SECRET must be a string.');
         const { organizationId } = this.server;
         if (!organizationId) throw new Error('Mesh requires a platform organization ID.');
+        this.port = Number(this.port ?? (this.server.config.get('MESH_PORT') || 8090));
+        this.inbound.credentials ??= await this.loadTLS();
         this.organizations.add(organizationId);
         await this.inbound.start();
         this.outbound.port = this.inbound.httpsServer.address().port;
@@ -42,6 +47,20 @@ export class SocketMesh {
             this.discoveryTimer.unref?.();
         }
         return this;
+    }
+
+    async loadTLS() {
+        const certificate = this.server.config.get('MESH_TLS_CERT');
+        const privateKey = this.server.config.get('MESH_TLS_KEY');
+        if (Boolean(certificate) !== Boolean(privateKey)) {
+            throw new Error('Set both MESH_TLS_CERT and MESH_TLS_KEY.');
+        }
+        if (!certificate) {
+            const { ensureLocalSelfSignedCert } = await import('@cocreate/tls');
+            return ensureLocalSelfSignedCert(this.server.ip);
+        }
+        const [cert, key] = await Promise.all([readFile(certificate), readFile(privateKey)]);
+        return { cert, key };
     }
 
     discover(organizationId) {

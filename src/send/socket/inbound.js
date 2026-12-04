@@ -11,7 +11,6 @@ export class SocketMeshInbound {
     constructor(experiment, options = {}) {
         this.experiment = experiment;
         this.server = experiment.server;
-        this.port = experiment.port;
         this.host = options.bindAddress || '0.0.0.0';
         this.credentials = options.tls || experiment.server.meshTLS;
         this.httpsServer = null;
@@ -20,7 +19,6 @@ export class SocketMeshInbound {
     }
 
     async start() {
-        this.credentials ??= await this.server.createMeshTLS?.(this.server.ip);
         if (!this.credentials?.key || !this.credentials?.cert) {
             throw new Error('Socket mesh requires a TLS certificate and key.');
         }
@@ -58,7 +56,7 @@ export class SocketMeshInbound {
         try {
             await new Promise((resolve, reject) => {
                 this.httpsServer.once('error', reject);
-                this.httpsServer.listen(this.port, this.host, () => {
+                this.httpsServer.listen(this.experiment.port, this.host, () => {
                     this.httpsServer.off('error', reject);
                     resolve();
                 });
