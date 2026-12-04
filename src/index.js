@@ -29,6 +29,7 @@ import ApiKey from './apikey.js';
 import OAuth from './oauth.js';
 import Repository from './repository/index.js';
 import Workers from './workers.js';
+import DNS from './dns.js';
 
 export { Workers as ClusterManager } from './workers.js';
 
@@ -173,6 +174,8 @@ export class CoCreateServer {
         }
         // Configure the local worker collection
         this.workers.configureWorkers(this.config.get('workers'));
+        this.dns = await DNS(this);
+        if (this.isPrimary) await this.dns.start();
 
         try {
             await ApiKey.init(this);

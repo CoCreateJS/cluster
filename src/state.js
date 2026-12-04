@@ -611,6 +611,7 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
 
     // Step 1: Execute primary drain
     await drain(true, true);
+    await server.dns?.stop();
 
     // Step 2: Notify mesh cluster
     if (server.cluster) {
