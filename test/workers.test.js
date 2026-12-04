@@ -78,10 +78,10 @@ test('single-process identity stays separate from live child count', t => {
 
 test('add passes custom environment options while preserving runtime bootstrap identity', t => {
     const { workers, server, forks } = setup(t);
-    const record = workers.add({ FEATURE: 'enabled', WORKER_ID: 'override', SERVER_ID: 'override' });
+    const record = workers.add({ FEATURE: 'enabled', WORKER_ID: 'override', serverId: 'override' });
     assert.equal(record.id, 1);
     assert.deepEqual(forks[0].env, {
-        FEATURE: 'enabled', WORKER_ID: '1', SERVER_ID: server.id, SERVER_IP: server.ip,
+        FEATURE: 'enabled', WORKER_ID: '1', serverId: server.id, SERVER_IP: server.ip,
         SERVER_DEPLOYMENT: JSON.stringify(server.deployment)
     });
 });

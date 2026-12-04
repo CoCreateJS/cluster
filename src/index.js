@@ -17,7 +17,7 @@
  ********************************************************************************/
 
 import { EventEmitter } from 'node:events';
-import { SocketMesh as ServerMesh, IPC } from './send/index.js';
+import { SocketMesh, IPC } from './send/index.js';
 import { uuid, getClientInfo, serverQuery } from '@cocreate/utils';
 import getDeployment from './getDeployment.js';
 import Manager from './manager.js';
@@ -43,7 +43,7 @@ export class CoCreateServer {
     #expressions = new EventEmitter();
 
     constructor() {
-        this.id = process.env.SERVER_ID || null;
+        this.id = process.env.serverId || null;
         this.isInitialized = false;
         this.fetch = Fetch;
         this.responseListeners = new Map();
@@ -53,7 +53,7 @@ export class CoCreateServer {
 
         // The local worker collection also owns its process lifecycle.
         this.workers = new Workers(this);
-        this.cluster = ServerMesh;
+        this.cluster = new SocketMesh(this);
 
         // Directly bind cluster instance properties to parent server instance
         this.isPrimary = this.workers.isPrimary;
@@ -138,23 +138,23 @@ export class CoCreateServer {
         const config = await this.config.prompt({
             'organizationId': '',
             'host': '',
-            'server_id': ''
+            'serverId': ''
         });
 
         this.organizationId = this.uuid || config.organizationId || null;
         this.host = config.host || null;
 
         if (this.isPrimary) {
-            if (config.server_id) {
-                this.id = config.server_id;
+            if (config.serverId) {
+                this.id = config.serverId;
             } else {
-                this.id = process.env.SERVER_ID || uuid();
-                await this.config.prompt({ server_id: { value: this.id } });
+                this.id = process.env.serverId || this.id || uuid();
+                await this.config.prompt({ serverId: { value: this.id } });
                 console.log(`[@cocreate/cluster] [PRIMARY] Generated & persisted new Server ID: ${this.id}`);
             }
-            process.env.SERVER_ID = this.id || "";
+            process.env.serverId = this.id || "";
         } else {
-            this.id = process.env.SERVER_ID;
+            this.id = process.env.serverId;
         }
 
         let persistedServer;
@@ -171,10 +171,6 @@ export class CoCreateServer {
             }
             persistedServer = response.object[0];
         }
-        this.documentUuid = this.isPrimary
-            ? persistedServer?.uuid ?? this.id
-            : process.env.SERVER_DOCUMENT_UUID || this.id;
-
         // Configure the local worker collection
         this.workers.configureWorkers(this.config.get('workers'));
 

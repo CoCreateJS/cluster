@@ -41,7 +41,7 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
     try {
         claim = await send({ execute: 'db.object.create', array: 'repository_upload_reservations', object: {
             _id: id, cluster_id: server.cluster_id, repository_url: entry.url,
-            server_id: server.id, started_at: new Date().toISOString()
+            serverId: server.id, started_at: new Date().toISOString()
         } });
     } catch { claim = null; }
     if (failed(claim) || !claim.object?.length) {

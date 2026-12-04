@@ -1,330 +1,184 @@
-import { WebSocketServer } from 'ws';
 import https from 'node:https';
-import fs from 'node:fs';
-import path from 'node:path';
-import os from 'node:os';
-import { execFileSync, execSync } from 'node:child_process';
-import crypto from 'node:crypto';
-import { clearMeshSegments } from './transport.js';
+import { timingSafeEqual } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { SocketServer } from '@cocreate/socket/server';
+import { serverIdentity } from '@cocreate/utils';
 
-function closePort(port) {
-    if (process.platform === 'win32') {
-        const output = execFileSync('netstat', ['-ano', '-p', 'tcp'], { encoding: 'utf8' });
-        const pids = [...new Set(output.split('\n').flatMap(line => {
-            const fields = line.trim().split(/\s+/);
-            const localPort = Number(fields[1]?.split(':').at(-1));
-            return fields[0] === 'TCP' && localPort === Number(port) && fields[3] === 'LISTENING'
-                ? [Number(fields[4])]
-                : [];
-        }))];
-        for (const pid of pids) {
-            execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
-        }
-        return;
+const socketProcessEvents = ['socket.destroyAll', 'socket.destroyOrgs', 'organization.balance'];
+
+/** Dedicated port-8090 HTTPS endpoint for the SocketServer upgrade handler. */
+export class SocketMeshInbound {
+    constructor(experiment, options = {}) {
+        this.experiment = experiment;
+        this.server = experiment.server;
+        this.port = experiment.port;
+        this.host = options.bindAddress || '0.0.0.0';
+        this.credentials = options.tls || experiment.server.meshTLS;
+        this.httpsServer = null;
+        this.socketServer = null;
+
     }
 
-    try {
-        execFileSync('sudo', ['-n', 'fuser', '-k', `${port}/tcp`], { stdio: 'ignore' });
-    } catch (err) {
+    async start() {
+        this.credentials ??= await this.server.createMeshTLS?.(this.server.ip);
+        if (!this.credentials?.key || !this.credentials?.cert) {
+            throw new Error('Socket mesh requires a TLS certificate and key.');
+        }
+        this.httpsServer = https.createServer(this.credentials);
+        const context = Object.assign(new EventEmitter(), {
+            id: this.server.id,
+            organizationId: this.server.organizationId,
+            https: this.httpsServer,
+            config: this.server.config,
+            usage: this.server.usage ?? { send() {} }
+        });
+        const before = new Map(socketProcessEvents.map(event => [event, process.listeners(event)]));
+        const socketServer = this.socketServer = new SocketServer(context);
+        this.processListeners = new Map(socketProcessEvents.map(event => [
+            event, process.listeners(event).filter(listener => !before.get(event).includes(listener))
+        ]));
+        // Mesh presence belongs to the coordinator, not to worker application sockets.
+        socketServer.add = function (socket) {
+            if (!this.organizations.has(socket.organizationId)) {
+                this.organizations.set(socket.organizationId, { status: true, isRegistered: true, clients: new Map() });
+            }
+            const { meshSecret, ...clientInfo } = socket.clientInfo;
+            socket.clientInfo = clientInfo;
+            return SocketServer.prototype.add.call(this, socket);
+        };
+        socketServer.emitOrganizationDisconnected = () => {};
+        socketServer.Message = socket => socket.close(1008, 'Peer connections receive publications');
+        socketServer.upgrade = (request, socket, head, protocol) => {
+            if (!this.acceptsPeer(request)) {
+                socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+                return;
+            }
+            return SocketServer.prototype.upgrade.call(socketServer, request, socket, head, protocol);
+        };
         try {
-            execFileSync('fuser', ['-k', `${port}/tcp`], { stdio: 'ignore' });
-        } catch (fallbackError) {
-            if (err.code !== 'ENOENT' && fallbackError.code !== 'ENOENT' && fallbackError.status !== 1) {
-                throw fallbackError;
+            await new Promise((resolve, reject) => {
+                this.httpsServer.once('error', reject);
+                this.httpsServer.listen(this.port, this.host, () => {
+                    this.httpsServer.off('error', reject);
+                    resolve();
+                });
+            });
+        } catch (error) {
+            await this.close();
+            throw error;
+        }
+    }
+
+    acceptsPeer(request) {
+        try {
+            const organizationId = new URL(request.url, 'https://mesh.local').pathname.slice(1);
+            const options = JSON.parse(decodeURIComponent(request.headers['sec-websocket-protocol']));
+            const info = options.clientInfo;
+            if (!this.experiment.organizations.has(organizationId) ||
+                typeof options.socketId !== 'string' || !options.socketId ||
+                typeof options.clientId !== 'string' || !options.clientId ||
+                this.socketServer.sockets.has(options.socketId) ||
+                typeof info?.meshServerId !== 'string' || !info.meshServerId || info.meshServerId === this.server.id ||
+                typeof info.meshSecret !== 'string') return false;
+            const supplied = Buffer.from(info.meshSecret);
+            const expected = Buffer.from(this.experiment.secret);
+            return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+        } catch {
+            return false;
+        }
+    }
+
+    async send(payload) {
+        const organizationId = payload.organizationId ?? this.server.organizationId;
+        const destinations = payload.server ?? payload.servers;
+        const targets = destinations === undefined ? null : new Set([destinations].flat().map(String));
+        const aware = Array.isArray(payload.awareness) && /\.(create|update|delete)$/.test(payload.execute);
+        if (!aware && !targets && payload.organizationId) {
+            return this.socketServer.send(payload);
+        }
+
+        const clients = aware ? await this.getAwarenessClients(payload) : new Map();
+        const platformBroadcast = !payload.organizationId && payload.broadcast && payload.broadcast !== 'false';
+        if (!aware && (targets || platformBroadcast)) {
+            const organization = this.socketServer.organizations.get(organizationId);
+            for (const [clientId, group] of organization?.clients ?? []) {
+                const sockets = [...group.values()].filter(socket =>
+                    !targets || targets.has(socket.clientInfo?.meshServerId));
+                if (sockets.length) clients.set(clientId, sockets);
             }
         }
+        // SocketServer resolves recipients synchronously. Scope the resolved
+        // lookup to this send so concurrent sends keep their own recipients.
+        const sender = Object.create(this.socketServer);
+        sender.getClients = () => clients;
+        return sender.send(payload);
     }
-}
 
-/**
- * ServerMeshInbound manages inbound HTTPS and WebSocket secure listening transports,
- * ephemeral TLS certificate generation, inbound socket heartbeats, and inbound message processing.
- */
-export class ServerMeshInbound {
-    constructor(mesh) {
-        this.mesh = mesh;
-        this.server = null;
-        this.meshPort = process.env.MESH_PORT || 8090;
-        this.secureMeshServer = null;
-        this.meshWss = null;
-        this.heartbeatInterval = null;
-        this.heartbeatMs = 30000;
-        this.reconnectTimers = new Map();
+    async getAwarenessClients(payload) {
+        const { organizationId, awareness } = payload;
+        const values = [...new Set(awareness.filter(value => typeof value === 'string' && value))];
+        let peers = [];
+        if (organizationId && values.length) {
+            const result = await this.server.db.execute({
+                execute: 'db.object.read',
+                array: 'servers',
+                organizationId: this.server.organizationId,
+                host: this.server.host,
+                filter: {
+                    query: {
+                        uuid: { $ne: this.server.id },
+                        awareness: { $elemMatch: { organizationId, value: { $in: values } } }
+                    },
+                    limit: 0
+                }
+            });
+            peers = [result, result?.object, result?.data].find(Array.isArray);
+            const errors = Array.isArray(result?.error) ? result.error.length : result?.error;
+            if (!peers || result?.success === false || errors) {
+                throw new Error('Peer awareness lookup failed.');
+            }
+        }
+
+        // The default lookup with no awareness values still selects the origin.
+        const clients = this.socketServer.getAwarenessClients({ ...payload, awareness: [] });
+        const organization = this.socketServer.organizations.get(organizationId);
+        const destinations = payload.server ?? payload.servers;
+        const targetIds = destinations === undefined ? null : new Set([destinations].flat().map(String));
+        for (const peer of peers) {
+            const clientId = peer?.socketClientId;
+            if (!clientId || (targetIds && !targetIds.has(String(serverIdentity(peer)))) ||
+                clients.has(clientId)) continue;
+            const group = organization?.clients.get(clientId);
+            if (!group) continue;
+            const sockets = [...group.values()].filter(socket => socket.clientInfo?.meshServerId === serverIdentity(peer));
+            if (sockets.length) clients.set(clientId, sockets);
+        }
+        return clients;
+    }
+
+    async close() {
+        if (this.socketServer) {
+            for (const organizationId of this.socketServer.organizations.keys()) this.closeOrganization(organizationId);
+        }
+        this.socketServer?.close();
+        for (const [event, listeners] of this.processListeners ?? []) {
+            for (const listener of listeners) process.off(event, listener);
+        }
+        if (!this.httpsServer?.listening) return;
+        await new Promise((resolve, reject) => this.httpsServer.close(error => error ? reject(error) : resolve()));
     }
 
     closeOrganization(organizationId) {
-        for (const [key, { timer, socket }] of this.reconnectTimers) {
-            if (!key.startsWith(`${organizationId}:`)) continue;
-            clearTimeout(timer);
-            this.reconnectTimers.delete(key);
-            this.mesh.discardMessageQueue(socket, 'organization closed');
-            this.mesh.removeSocketFromAllOrgServers(socket);
-        }
-    }
-
-    /**
-     * Initializes the inbound server transport with host server context and IPC listeners.
-     * 
-     * @param {Object} server - CoCreateServer instance context
-     * @returns {Promise<void>}
-     */
-    async init(server) {
-        this.server = server;
-
-        if (this.server && typeof this.server.on === 'function') {
-            this.server.on('mesh.inbound.status', () => {
-                console.log(`[@cocreate/server-mesh/inbound] Inbound transport status: ${this.secureMeshServer ? 'listening' : 'stopped'}`);
-            });
-
-            // Fallback listener for legacy event name
-            this.server.on('mesh.server.status', () => {
-                console.log(`[@cocreate/server-mesh/inbound] Inbound transport status: ${this.secureMeshServer ? 'listening' : 'stopped'}`);
-            });
-
-            this.server.on('mesh.inbound.relay', (payload) => {
-                if (payload && payload.data) {
-                    this.broadcastInboundLocal(payload);
-                }
-            });
-        }
-
-        await this.startServer();
-        this.startHeartbeat();
-    }
-
-    /**
-     * Generates short-lived RSA-2048 X.509 TLS credentials in temporary storage.
-     * 
-     * @returns {{key: Buffer, cert: Buffer}|null}
-     */
-    generateTLSCredentials() {
-        const tmpDir = os.tmpdir();
-        const keyPath = path.join(tmpDir, `mesh-key-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.pem`);
-        const certPath = path.join(tmpDir, `mesh-cert-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.pem`);
-
-        try {
-            execSync(`openssl req -x509 -newkey rsa:2048 -keyout "${keyPath}" -out "${certPath}" -days 1 -nodes -subj "/CN=localhost"`, { stdio: 'ignore' });
-            const key = fs.readFileSync(keyPath);
-            const cert = fs.readFileSync(certPath);
-
-            try { fs.unlinkSync(keyPath); } catch {}
-            try { fs.unlinkSync(certPath); } catch {}
-
-            return { key, cert };
-        } catch (err) {
-            console.error('[@cocreate/server-mesh/inbound] Failed to generate ephemeral TLS credentials:', err.message);
-            return null;
-        }
-    }
-
-    /**
-     * Binds HTTPS and WebSocketServer listeners on MESH_PORT and configures inbound socket handlers.
-     */
-    async startServer() {
-        const credentials = this.generateTLSCredentials();
-        if (!credentials) {
-            throw new Error("Unable to boot secure mesh server: TLS credential generation failed.");
-        }
-
-        const existingServer = this.secureMeshServer;
-        const secureMeshServer = https.createServer(credentials);
-        if (existingServer) {
-            console.log(`[@cocreate/server-mesh/inbound] Closing existing mesh listener on port ${this.meshPort} before listening again.`);
-            await this.close();
-        }
-        closePort(this.meshPort);
-        this.secureMeshServer = secureMeshServer;
-
-        this.secureMeshServer.on('error', (err) => {
-            if (err.code === 'EADDRINUSE') {
-                console.error(`\n[@cocreate/server-mesh/inbound] [FATAL] Port ${this.meshPort} is already in use!`);
-                process.exit(1);
-            } else {
-                console.error(`[@cocreate/server-mesh/inbound] HTTPS transport error:`, err);
-            }
-        });
-
-        await new Promise((resolve) => {
-            this.secureMeshServer.listen(this.meshPort, '0.0.0.0', () => {
-                console.log(`[@cocreate/server-mesh/inbound] [PRIMARY] Inbound mesh listening on 0.0.0.0:${this.meshPort}`);
-                resolve();
-            });
-        });
-
-        this.meshWss = new WebSocketServer({ server: this.secureMeshServer });
-
-        this.meshWss.on('connection', (ws, req) => {
-            const ip = req.socket.remoteAddress;
-            const organizationId = decodeURIComponent(
-                new URL(req.url, 'https://mesh.local').pathname.slice(1)
-            );
-            if (
-                organizationId &&
-                !this.mesh.organizations.has(organizationId)
-            ) {
-                ws.close(1000);
-                return;
-            }
-            let remoteServerId = null;
-
-            const protocolHeader = req.headers['sec-websocket-protocol'];
-            if (protocolHeader) {
-                try {
-                    const parsed = JSON.parse(decodeURIComponent(protocolHeader));
-                    remoteServerId = parsed.id;
-                } catch (err) {
-                    // Ignore protocol decoding errors
-                }
-            }
-
-            const identifier = remoteServerId || ip;
-            console.log(`[@cocreate/server-mesh/inbound] Secure inbound peer connection established: ${identifier}`);
-
-            ws.isAlive = true;
-            ws.remoteAddress = ip;
-            ws.serverId = remoteServerId || ip;
-            if (!organizationId) {
-                this.mesh.addControlSocket(ws);
-            } else {
-                this.mesh.addOrganizationSocket(organizationId, ws);
-            }
-            ws.on('pong', () => { ws.isAlive = true; });
-
-            ws.on('message', (rawData, isBinary) => {
-                this.mesh.handleIncomingMessage(rawData, ws, isBinary);
-            });
-
-            ws.on('close', code => {
-                clearMeshSegments(ws);
-                if (this.mesh.activeConnections.get(connectionKey) !== ws) return;
-                this.mesh.peerDisconnected(ws);
-                console.log(`[@cocreate/server-mesh/inbound] Inbound peer connection ${identifier} dropped.`);
-                if (this.mesh.isClosed || ws.intentionalClose || code === 1000) {
-                    this.mesh.discardMessageQueue(ws, 'connection closed');
-                    this.mesh.removeSocketFromAllOrgServers(ws);
-                    return;
-                }
-                // The outbound owner retries; retain this peer until it reconnects
-                // or that recovery window expires, without starting a second dialer.
-                const timer = setTimeout(() => {
-                    this.reconnectTimers.delete(connectionKey);
-                    void this.mesh.peerUnavailable(ws, { reason: 'reconnect window expired', recoveryWaitMs: this.mesh.outboundManager.reconnectWaitMs, closeCode: code });
-                    this.mesh.removeSocketFromAllOrgServers(ws);
-                }, this.mesh.outboundManager.reconnectWaitMs);
-                this.reconnectTimers.set(connectionKey, { timer, socket: ws });
-            });
-
-            ws.on('error', (err) => {
-                console.error(`[@cocreate/server-mesh/inbound] Inbound socket error (${identifier}):`, err.message);
-            });
-
-            const connectionKey = `${organizationId || 'control'}:${identifier}`;
-            const pending = this.reconnectTimers.get(connectionKey);
-            if (pending) {
-                clearTimeout(pending.timer);
-                this.reconnectTimers.delete(connectionKey);
-                this.mesh.removeSocketFromAllOrgServers(pending.socket);
-            }
-            this.mesh.activeConnections.set(connectionKey, ws);
-            ws.isControlSocket = !organizationId;
-            this.mesh.flushMessageQueue(ws);
-            if (ws.isControlSocket) this.mesh.syncOrganizations(ws);
-        });
-    }
-
-// ... existing code ...
-
-    /**
-     * Relays inbound payloads down to local worker processes.
-     * 
-     * @param {Object} payload 
-     */
-    broadcastInboundLocal(payload) {
-        if (this.server && typeof this.server.send === 'function') {
-            try {
-                this.server.send({
-                    execute: 'mesh.inbound',
-                    broadcast: payload.broadcast ?? true,
-                    worker: payload.worker,
-                    primary: false,
-                    data: payload.data
-                });
-            } catch (err) {
-                console.error("[@cocreate/server-mesh/inbound] Failed to relay inbound message to workers:", err.message);
+        const organization = this.socketServer?.organizations.get(organizationId);
+        if (!organization) return;
+        clearTimeout(organization.debounce);
+        this.socketServer.organizations.delete(organizationId);
+        this.socketServer.awareness.delete(organizationId);
+        for (const group of organization.clients.values()) {
+            for (const socket of group.values()) {
+                this.socketServer.delete(socket);
+                socket.close(1000);
             }
         }
-    }
-
-    /**
-     * Starts interval timer to ping connected clients and evict dead sockets.
-     */
-    startHeartbeat() {
-        if (this.heartbeatInterval) clearInterval(this.heartbeatInterval);
-
-        this.heartbeatInterval = setInterval(() => {
-            if (!this.meshWss) return;
-
-            this.meshWss.clients.forEach((ws) => {
-                if (ws.isAlive === false) {
-                    console.warn(`[@cocreate/server-mesh/inbound] Unresponsive client socket detected. Terminating connection.`);
-                    return ws.terminate();
-                }
-                ws.isAlive = false;
-                try {
-                    ws.ping();
-                } catch (err) {
-                    console.error("[@cocreate/server-mesh/inbound] Ping error:", err.message);
-                }
-            });
-        }, this.heartbeatMs);
-
-        if (this.heartbeatInterval.unref) {
-            this.heartbeatInterval.unref();
-        }
-    }
-
-    /**
-     * Tears down the server instance, ending heartbeats and closing listening sockets.
-     * 
-     * @returns {Promise<void>}
-     */
-    async close() {
-        const pending = [...this.reconnectTimers.values()];
-        this.reconnectTimers.clear();
-        for (const { timer, socket } of pending) {
-            clearTimeout(timer);
-            this.mesh.removeSocketFromAllOrgServers(socket);
-        }
-        if (this.heartbeatInterval) {
-            clearInterval(this.heartbeatInterval);
-            this.heartbeatInterval = null;
-        }
-
-        const meshWss = this.meshWss;
-        const secureMeshServer = this.secureMeshServer;
-        this.meshWss = null;
-        this.secureMeshServer = null;
-
-        if (meshWss) {
-            for (const socket of meshWss.clients) {
-                try { socket.terminate(); } catch {}
-            }
-            try { meshWss.close(); } catch {}
-        }
-
-        if (!secureMeshServer) return;
-
-        await new Promise((resolve) => {
-            secureMeshServer.close((err) => {
-                if (err?.code === 'ERR_SERVER_NOT_RUNNING') {
-                    console.log(`[@cocreate/server-mesh/inbound] Secure listener on port ${this.meshPort} was already closed.`);
-                } else if (err) {
-                    console.error(`[@cocreate/server-mesh/inbound] Failed to release secure port ${this.meshPort}:`, err.message);
-                } else {
-                    console.log(`[@cocreate/server-mesh/inbound] Secure port ${this.meshPort} successfully released.`);
-                }
-                resolve();
-            });
-        });
     }
 }

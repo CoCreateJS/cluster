@@ -27,6 +27,13 @@ const workerControls = ['cordon', 'shed', 'drain'];
 const missingId = value => value == null || value === '';
 const includesTarget = (target, id) => target === undefined ||
     (Array.isArray(target) ? target : [target]).some(value => String(value) === String(id));
+const matchesOriginWorker = (payload, workerId) => (payload.workerId ?? null) === (workerId ?? null);
+
+function prepareEnvelope(payload) {
+    payload.uuid ||= uuid();
+    if (payload.broadcast === 'false') payload.broadcast = false;
+}
+
 const organizationDelivery = payload => Boolean(payload.organizationId &&
     !presenceEvents.includes(payload.execute) && !primaryControls.includes(payload.execute) &&
     !workerControls.includes(payload.execute));
@@ -77,24 +84,22 @@ export function init(server, pendingPromises) {
         }
     }
 
-    function deliverLocal(payload, execute) {
+    function deliverLocal(payload, executeLocally) {
         if (!includesTarget(payload.server, server.id) ||
             !includesTarget(payload.cluster, server.cluster_id)) return payload;
+        const canExecute = executeLocally && payload.execute && (!server.isPrimary || payload.primary !== false);
         if (organizationDelivery(payload)) {
             if (!includesTarget(payload.worker, server.workerId)) return payload;
             const local = [];
             if (server.socket) {
                 local.push(Promise.resolve().then(() => server.socket.send({ ...payload })));
             }
-            const fromPeer = payload.serverId !== server.id ||
-                (payload.workerId ?? null) !== (server.workerId ?? null);
-            const canExecute = execute && (!server.isPrimary || payload.primary !== false);
-            if (canExecute && fromPeer && payload.execute && server.emitMatching) {
+            const fromAnotherProcess = payload.serverId !== server.id || !matchesOriginWorker(payload, server.workerId);
+            if (canExecute && fromAnotherProcess && server.emitMatching) {
                 local.push(Promise.resolve().then(() => server.emitMatching(payload.execute, { ...payload })));
             }
             return Promise.all(local).then(() => payload);
-        } else if (execute && payload.execute &&
-            (!server.isPrimary || payload.primary !== false)) {
+        } else if (canExecute) {
             return server.emitAsync(payload.execute, payload);
         }
         return payload;
@@ -105,37 +110,40 @@ export function init(server, pendingPromises) {
             updateOrganizationWorker(payload);
             return payload;
         }
+        const fromThisServer = payload.serverId === server.id;
         const isCrudMethod = /\.(create|read|update|delete)$/.test(payload.execute);
         const isCrudMutation = /\.(create|update|delete)$/.test(payload.execute);
         if (isCrudMethod && Array.isArray(payload.awareness) && payload.success !== false && !payload.error &&
-            payload.serverId === server.id && payload.workerId != null) {
+            fromThisServer && payload.workerId != null) {
             addAwareness(server.workers.awareness, payload.organizationId, payload.awareness, payload.workerId);
         }
         // Queue local work: synchronous eviction must not remove remote routes first.
         const local = Promise.resolve().then(() =>
-            fromWorker && payload.serverId === server.id && payload.workerId === server.workerId
+            fromWorker && fromThisServer && payload.workerId === server.workerId
                 ? payload : deliverLocal(payload, true));
         const targetsThisNode = includesTarget(payload.server, server.id) &&
             includesTarget(payload.cluster, server.cluster_id);
         const targetsOtherNodes = payload.server === undefined ||
             (Array.isArray(payload.server) ? payload.server : [payload.server])
                 .some(id => String(id) !== String(server.id));
-        if (payload.serverId === server.id && targetsOtherNodes &&
+        if (fromThisServer && targetsOtherNodes &&
             (payload.organizationId || payload.server !== undefined || payload.cluster !== undefined)) {
-            server.cluster.send(payload);
+            const delivery = server.cluster?.send?.(payload);
+            delivery?.catch?.(error => console.error('[@cocreate/cluster] Peer delivery failed:', error.message));
         }
 
         const awarenessTargets = isCrudMutation && Array.isArray(payload.awareness)
             ? getAwareness(server.workers.awareness, payload.organizationId, payload.awareness) : undefined;
-        const localReadResponse = fromWorker && isCrudMethod && payload.execute.endsWith('.read') &&
-            payload.serverId === server.id && payload.workerId != null;
+        const localReadResponse = fromWorker && fromThisServer && payload.workerId != null &&
+            isCrudMethod && payload.execute.endsWith('.read');
+        const organizationScoped = organizationDelivery(payload);
         const workers = targetsThisNode && !localReadResponse && !(payload.primary === true && primaryControls.includes(payload.execute))
             ? [...server.workers.values()].filter(worker => {
                 if (!includesTarget(payload.worker, worker.id)) return false;
                 if (awarenessTargets && !awarenessTargets.has(worker.id)) return false;
-                if (organizationDelivery(payload)) {
+                if (organizationScoped) {
                     return organizationWorkers.get(payload.organizationId)?.has(worker.id) &&
-                        !(payload.serverId === server.id && payload.workerId === worker.id);
+                        !(fromThisServer && payload.workerId === worker.id);
                 }
                 return payload.worker !== undefined || payload.broadcast;
             }) : [];
@@ -161,8 +169,7 @@ export function init(server, pendingPromises) {
             resolveResponse(payload, server.isPrimary ? `${payload.uuid}:${worker.id}` : payload.uuid);
             return;
         }
-        payload.uuid ||= uuid();
-        if (payload.broadcast === 'false') payload.broadcast = false;
+        prepareEnvelope(payload);
         let result;
         try {
             result = server.isPrimary ? await route(payload, true) : await deliverLocal(payload, true);
@@ -199,11 +206,10 @@ export function init(server, pendingPromises) {
     }
 
     return function send(payload = {}) {
-        payload.uuid ||= uuid();
-        if (payload.broadcast === 'false') payload.broadcast = false;
+        prepareEnvelope(payload);
         const origin = Object.entries({ serverId: server.id, workerId: server.workerId, clusterId: server.cluster_id });
         const originatedHere = missingId(payload.serverId) || (payload.serverId === server.id &&
-            (payload.workerId ?? null) === (server.workerId ?? null));
+            matchesOriginWorker(payload, server.workerId));
         if (originatedHere && origin.every(([field, id]) => missingId(payload[field]) || payload[field] === id)) {
             for (const [field, id] of origin) {
                 if (missingId(payload[field]) && !missingId(id)) payload[field] = id;

@@ -18,7 +18,7 @@ async function setup(t, options = {}) {
         binaryUrl: 'https://example.test/runtime.tar.gz', ...options.cluster
     };
     const requests = [], calls = [], inventory = new Map();
-    if (options.existing) inventory.set(options.existing._id, clone(options.existing));
+    if (options.existing) inventory.set(options.existing.uuid, clone(options.existing));
     t.mock.method(config, 'get', () => undefined);
     t.mock.method(config, 'query', async query => query.type === 'organization-connection'
         ? { enabled: options.enabled ?? true }
@@ -27,14 +27,14 @@ async function setup(t, options = {}) {
         ] }, startupScript: { $concat: [['#!/bin/bash\n# org=', '$payload.organizationId', '\n# storage=', '$storageBase64', '\n# config=', '$bootstrapConfigBase64', '\n']] } });
     const tenantRecords = new Map();
     function update(target, object) {
-        const value = target.get(object._id) || {};
+        const value = target.get(object.uuid) || {};
         for (const [key, entry] of Object.entries(clone(object))) {
             const segments = key.split('.');
             let cursor = value;
             for (const segment of segments.slice(0, -1)) cursor = cursor[segment] ||= {};
             cursor[segments.at(-1)] = entry;
         }
-        target.set(object._id, value);
+        target.set(object.uuid, value);
         return value;
     }
     const server = {
@@ -44,7 +44,7 @@ async function setup(t, options = {}) {
             requests.push(clone(request));
             if (request.execute === 'db.object.delete') {
                 const records = request.organizationId === tenant ? tenantRecords : inventory;
-                for (const record of request.object) records.delete(record._id);
+                for (const record of request.object) records.delete(record.uuid);
                 return { object: [] };
             }
             if (request.organizationId === tenant) {
@@ -73,7 +73,10 @@ async function setup(t, options = {}) {
                 }
                 if (request.array === 'workflows') return { object: options.missingWorkflow ? [] : [{ name: 'create-organization-server' }] };
                 if (request.array === 'servers') {
-                    if (query?._id) return { object: inventory.has(query._id) ? [clone(inventory.get(query._id))] : [] };
+                    if (query?.uuid) {
+                        const serverId = query.uuid;
+                        return { object: inventory.has(serverId) ? [clone(inventory.get(serverId))] : [] };
+                    }
                     assert.fail('Manager must not query cluster server inventory to decide creation');
                 }
             }
@@ -85,14 +88,14 @@ async function setup(t, options = {}) {
             assert.equal(envelope.organizationId, platform);
             const input = envelope['create-organization-server'][0];
             assert.ok(!JSON.stringify(input).includes('platform-secret-must-stay-here'));
-            assert.ok(tenantRecords.has(input.server._id), 'Tenant inventory exists before VM boot');
+            assert.ok(tenantRecords.has(input.server.uuid), 'Tenant inventory exists before VM boot');
             if (options.failProvider) return { error: ['provider result unknown'] };
-            const tenantRecord = tenantRecords.get(input.server._id);
+            const tenantRecord = tenantRecords.get(input.server.uuid);
             tenantRecord.primary.status = 'running'; // Simulate startup racing the provider response.
             tenantRecord.ip = '203.0.113.10';
-            const patch = { _id: input.server._id, status: 'starting', 'deployment.id': 'instance-1' };
+            const patch = { uuid: input.server.uuid, status: 'starting', 'deployment.id': 'instance-1' };
             await server.db.execute({ execute: 'db.object.update', array: 'servers', organizationId: platform, host: server.host, object: patch });
-            return { 'create-organization-server': [{ patch, server: clone(inventory.get(patch._id)) }] };
+            return { 'create-organization-server': [{ patch, server: clone(inventory.get(patch.uuid)) }] };
         } }
     };
     const api = await initApi(server);
@@ -100,8 +103,8 @@ async function setup(t, options = {}) {
         calls.push(clone(request));
         assert.equal(request.organizationId, platform);
         assert.equal(request.host, 'platform.test');
-        assert.equal(inventory.get(request.data.server_id).primary.status, 'terminating');
-        assert.equal(tenantRecords.get(request.data.server_id).primary.status, 'terminating');
+        assert.equal(inventory.get(request.data.serverId).primary.status, 'terminating');
+        assert.equal(tenantRecords.get(request.data.serverId).primary.status, 'terminating');
         if (options.failTermination) return { success: false, error: ['provider rejected termination'] };
         return { data: { state: 'shutting-down' } };
     } };
@@ -122,7 +125,7 @@ async function managedRequest(handler, input) {
 const scalingRequest = endpoint => ({
     execute: 'api.platform-cloud', endpoint, method: 'post', region: 'example-region',
     organizationId: tenant, host: 'tenant.test',
-    data: { cluster_id: clusterId, server_id: 'dddddddddddddddddddddddd',
+    data: { cluster_id: clusterId, serverId: 'dddddddd-dddd-7ddd-addd-dddddddddddd',
         cloud: 'cloud-api', type: 'too-small', region: 'example-region', id: 'instance-1', name: 'scale-out' }
 });
 
@@ -133,7 +136,7 @@ test('managed scale-out reuses creation with selected placement and tenant boots
     const response = await managedRequest(handler, input);
     assert.equal(response.status, 200);
     assert.equal(response.body.data.id, 'instance-1');
-    const id = input.data.server_id;
+    const id = input.data.serverId;
     for (const records of [inventory, tenantRecords]) {
         assert.equal(records.size, 1);
         assert.equal(records.get(id).cluster_id, clusterId);
@@ -146,7 +149,7 @@ test('managed scale-out reuses creation with selected placement and tenant boots
     const script = JSON.parse(workflow['create-organization-server'][0].startupScript).$concat[0][0];
     const bootstrap = JSON.parse(Buffer.from(script.match(/# config=(.*)/)[1], 'base64'));
     assert.equal(bootstrap.organizationId, tenant);
-    assert.equal(bootstrap.server_id, id);
+    assert.equal(bootstrap.serverId, id);
     assert.equal(bootstrap.cluster_id, clusterId);
     assert.equal(bootstrap.storage.connectionString, 'mongodb://tenant-only.test');
     assert.deepEqual(requests[0].filter.query, {
@@ -183,7 +186,7 @@ test('managed provider creation failure retains failed records in both inventori
     const { handler, inventory, tenantRecords } = await setup(t, { failProvider: true });
     const input = scalingRequest('create-instance');
     assert.equal((await managedRequest(handler, input)).status, 500);
-    for (const records of [inventory, tenantRecords]) assert.equal(records.get(input.data.server_id).primary.status, 'failed');
+    for (const records of [inventory, tenantRecords]) assert.equal(records.get(input.data.serverId).primary.status, 'failed');
 });
 
 for (const failTermination of [false, true]) {
@@ -198,14 +201,14 @@ for (const failTermination of [false, true]) {
         assert.equal(calls[0].data.cluster_id, clusterId);
         assert.equal(calls[0].data.id, 'instance-1');
         for (const records of [inventory, tenantRecords]) {
-            assert.equal(records.get(input.data.server_id).primary.status, failTermination ? 'failed' : 'terminating');
+            assert.equal(records.get(input.data.serverId).primary.status, failTermination ? 'failed' : 'terminating');
         }
         assert.equal(typeof handler.terminateServer, 'function');
         assert.equal(Object.keys(handler).includes('terminateServer'), false);
         t.mock.timers.tick(60000);
         await new Promise(resolve => setImmediate(resolve));
         for (const records of [inventory, tenantRecords]) {
-            assert.equal(records.has(input.data.server_id), failTermination, 'only successful termination schedules inventory cleanup');
+            assert.equal(records.has(input.data.serverId), failTermination, 'only successful termination schedules inventory cleanup');
         }
     });
 }
@@ -223,11 +226,11 @@ test('createServer uses the supplied cluster and mirrors tenant bootstrap and pr
     assert.equal(bootstrap.cluster_id, clusterId);
     assert.equal(bootstrap.storage.connectionString, 'mongodb://tenant-only.test');
     assert.equal(bootstrap.apikey, undefined);
-    assert.equal(inventory.get(input.server._id).deployment.type, 'suitable');
-    assert.equal(inventory.get(input.server._id).deployment.id, 'instance-1');
-    assert.equal(tenantRecords.get(input.server._id).deployment.id, 'instance-1');
-    assert.equal(tenantRecords.get(input.server._id).primary.status, 'running');
-    assert.deepEqual(tenantRecords.get(input.server._id).manager, {
+    assert.equal(inventory.get(input.server.uuid).deployment.type, 'suitable');
+    assert.equal(inventory.get(input.server.uuid).deployment.id, 'instance-1');
+    assert.equal(tenantRecords.get(input.server.uuid).deployment.id, 'instance-1');
+    assert.equal(tenantRecords.get(input.server.uuid).primary.status, 'running');
+    assert.deepEqual(tenantRecords.get(input.server.uuid).manager, {
         organizationId: platform, host: 'platform.test', apiKey: 'test-only-management-key'
     });
     assert.equal(JSON.stringify(calls).includes('test-only-management-key'), false);
@@ -240,7 +243,7 @@ test('createServer uses the supplied cluster and mirrors tenant bootstrap and pr
 for (const status of ['running', 'provisioning', 'failed', 'terminating', 'stopped']) {
     test(`createServer executes the command without reconsidering existing ${status} inventory`, async t => {
         const { handler, cluster, calls, inventory } = await setup(t, {
-            existing: { _id: 'ffffffffffffffffffffffff', cluster_id: clusterId, primary: { status } }
+            existing: { uuid: 'ffffffff-ffff-7fff-afff-ffffffffffff', cluster_id: clusterId, primary: { status } }
         });
         assert.equal((await handler.createServer(cluster)).status, 'created');
         assert.equal(calls.length, 1);
@@ -312,7 +315,7 @@ test('creation retains its existing two-minute startup observation', async t => 
     t.mock.timers.tick(1);
     await new Promise(resolve => setImmediate(resolve));
     assert.match(logs[0][0], /No managed startup update/);
-    assert.equal(logs[0][1], result.server._id);
+    assert.equal(logs[0][1], result.server.uuid);
     assert.equal(calls.length, 1);
 });
 

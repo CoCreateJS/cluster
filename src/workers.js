@@ -235,8 +235,7 @@ export class Workers extends Map {
         const worker = cluster.fork({
             ...options,
             WORKER_ID: String(workerId),
-            SERVER_ID: String(this.server.id || ''),
-            SERVER_DOCUMENT_UUID: String(this.server.documentUuid || this.server.id || ''),
+            serverId: String(this.server.id || ''),
             SERVER_IP: String(this.server.ip || '127.0.0.1'),
             SERVER_DEPLOYMENT: JSON.stringify(this.server.deployment || {}),
         });

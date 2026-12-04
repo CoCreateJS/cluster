@@ -283,36 +283,41 @@ rather than acting as another runtime counter.
 named export and manager `.workers` view remain compatibility references to the
 worker collection. `server.cluster` no longer aliases workers.
 
+### Server identity
+
+A `servers` record stores its node identity in `uuid`. New nodes use UUIDv7.
+Startup configuration and provisioning use `serverId`, and message envelopes
+carry the same UUID in `serverId` to identify the sender.
+
 ### Sending
 
-Components call `server.send(envelope)` to coordinate delivery. It starts eligible
-local `server.socket.send()` delivery without awaiting it before dispatching IPC
-to registered organization workers and `server.cluster.send()` on the primary.
-Workers receiving organization envelopes deliver locally without forwarding them
-again. `server`, `cluster`, and `worker` destinations are checked before local
-socket delivery; live socket references are retained locally and removed from
-transport envelopes.
+Use `server.send(envelope)` from a primary or a worker. Keep the application
+operation in `execute`, for example `db.object.read`. The same envelope can
+travel through IPC, the peer transport, and local client delivery.
 
-`server.socket.send()` is local-only and resolves to `undefined` after its local
-write attempts. `server.cluster.send()` is the direct peer transport; on workers
-it relays through the primary. Awaiting `server.send()` waits for local socket
-completion and every targeted local worker's reply. Each IPC request preserves
-or creates a UUID, receives an envelope reply, and clears its pending reference.
-This behavior does not depend on `broadcastSender`, whether the caller awaits,
-or whether it uses the returned value. Responses marked `response: true` only
-complete pending requests and never execute again. Broadcast sends wait for all
-targeted workers and return one envelope; they do not return a results array.
-Application errors from another process are returned in its envelope; transport
-failures reject. This does not promise application processing or delivery
-acknowledgement from every remote network client.
-`server.send()` is the origin-stamping boundary. For new local messages it fills
-missing `serverId`, `workerId`, and available `clusterId` from the server context.
-Existing values are never overwritten. An origin identifying another server,
-worker, or cluster is relayed unchanged, including any missing fields. IPC
-receive and direct Socket/Mesh send do not fill origin IDs; direct transport
-callers own that metadata. Destination `server`, `worker`, and `cluster` fields
-remain separate from origin IDs. Socket Server no longer needs a forwarding-loop
-flag.
+| Envelope fields | Routing role |
+| --- | --- |
+| `serverId`, `workerId`, `clusterId` | Origin. `server.send()` fills missing local IDs and preserves existing values. |
+| `server`, `worker`, `cluster` | Destination. Each accepts a single ID or a list of IDs. |
+| `organizationId`, `awareness` | Scope. IPC selects workers currently serving the organization and narrows CRUD mutations by awareness when supplied. Worker Socket Server applies client awareness and recipient authorization. |
+| `broadcast`, `primary` | Delivery options. For messages outside organization routing, `broadcast` enables worker delivery when no worker is targeted. `primary: false` suppresses execution on the primary. Inter-node forwarding has its own origin and destination checks. |
+| `uuid`, `response` | Request correlation. IPC replies marked `response: true` complete pending requests. |
+
+A worker sends up to the primary through IPC. The primary can forward a locally
+originated envelope to peers. When a peer envelope reaches `server.send()` on
+the receiving primary, its remote `serverId` keeps it on the local delivery
+path. The primary dispatches to eligible workers. A worker can execute locally
+and call `server.socket.send()` when Socket Server is present.
+
+`server.cluster.send(envelope)` sends directly to peers on the primary. On
+a worker it delegates to `server.send(envelope)`, so ordinary routing applies.
+Give a worker message an organization, server, or cluster scope to make it
+eligible for peer delivery.
+
+Awaiting `server.send()` waits for local delivery and replies from the targeted
+local workers. It returns one envelope, preferring an application error if any
+worker returns one. IPC transport failures reject the promise. Completion does
+not acknowledge processing by remote peers or clients.
 
 ### CoSON transport representation
 
@@ -582,7 +587,7 @@ as lifecycle metadata so messages can be routed without duplicate execution.
 
 ## Distributed Cluster Orchestration
 
-Cluster owns its inter-server mesh implementation in `src/send/socket`.
+Cluster runs its [inter-server Socket mesh](./src/send/socket/README.md) on the primary.
 
 ```javascript
 server.cluster.send({

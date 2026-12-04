@@ -7,7 +7,6 @@ import config from '@cocreate/config';
 import { init as initAutoscaler } from '../../autoscaler/src/index.js';
 import { SocketServer } from '../../socket/src/index.js';
 import IPC from '../src/send/ipc.js';
-import { ServerMesh } from '../src/send/socket/index.js';
 
 async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = true } = {}) {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
@@ -26,12 +25,13 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
             for (const listener of cluster.listeners(event)) if (!listeners.includes(listener)) cluster.removeListener(event, listener);
         }
     });
-    const record = { _id: 'node', cluster_id: 'cluster', primary: { status: 'running' },
+    const record = { uuid: 'node', cluster_id: 'cluster', primary: { status: 'running' },
         deployment: { cloud: 'cloud', dns: [], id: 'vm', region: 'us-east-1', vCPU: 2, memoryGb: 2 } };
     const calls = [];
     const server = Object.assign(new EventEmitter(), {
         id: 'node', organizationId: 'tenant', host: 'tenant.test', cluster_id: 'cluster',
         isPrimary: true, isWorker: true, workers: new Map(),
+        config: { get() {}, async query() {}, init() { return this; } },
         workflow: { execute: async request => { calls.push(['terminate', request]); return { success: true }; } },
         state: {
             drain: async value => calls.push(['drain', value]),
@@ -39,6 +39,7 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
         },
         db: { execute: async request => {
             if (request.execute === 'db.object.update') {
+                if (request.array !== 'servers') return { object: [] };
                 record.primary.status = request.object['primary.status'];
                 calls.push(['status', record.primary.status]);
                 return { object: [structuredClone(record)] };
@@ -51,16 +52,12 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
             if (request.array === 'servers_telemetry') return { object: telemetry ? [{ serverId: 'node', workerId: 1,
                 timestamp: new Date().toISOString(), cpu: { avg: 80 }, memory: { avg_used_pct: 80 } }] : [] };
             const query = request.filter.query;
-            if (query._id) return { object: [structuredClone(record)] };
+            if (query.uuid) return { object: [structuredClone(record)] };
             const status = query['primary.status'];
             return { object: (Array.isArray(status?.$in) ? status.$in.includes(record.primary.status) : status === record.primary.status)
                 ? [structuredClone(record)] : [] };
         } }
     });
-    const mesh = new ServerMesh();
-    mesh.server = server;
-    server.cluster = mesh;
-    mesh.setupServerListeners();
     server.emitAsync = async (method, payload) => { await Promise.all(server.listeners(method).map(listener => listener(payload))); return payload; };
     server.send = IPC.init(server, new Map());
     await initAutoscaler(server);
@@ -68,7 +65,7 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
         const manager = new EventEmitter();
         Object.setPrototypeOf(manager, SocketServer.prototype);
         Object.assign(manager, { server, workerId: index + 1, organizations: new Map(), organizationBalances: new Map(),
-            clients: new Map(), sockets: new Map(), users: new Map(), removeSubscriptions() {} });
+            clients: new Map(), sockets: new Map(), users: new Map(), awareness: new Map(), removeSubscriptions() {} });
         return manager;
     });
     function connect(worker = 0, id = `client-${worker}`) {
@@ -76,7 +73,7 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
         managers[worker].add(socket);
         return socket;
     }
-    return { server, mesh, managers, calls, logs, connect };
+    return { server, managers, calls, logs, connect };
 }
 
 async function advance(t, ms) { t.mock.timers.tick(ms); await setImmediate(); }
@@ -94,7 +91,7 @@ test('own-organization last-client grace triggers the existing termination lifec
     assert.equal(calls[2][1], 'terminating');
     const termination = calls.find(call => call[0] === 'terminate')[1];
     assert.equal(termination.execute, 'workflow.deleteOrganizationServer');
-    assert.equal(termination.deleteOrganizationServer.deployment.server_id, 'node');
+    assert.equal(termination.deleteOrganizationServer.deployment.serverId, 'node');
     assert.equal(termination.deleteOrganizationServer.deployment.id, 'vm');
     assert.deepEqual(logs, []);
 });
@@ -162,27 +159,6 @@ test('client return recreates the own organization after uniform idle cleanup', 
     assert.equal(managers[0].organizations.get('tenant').isRegistered, true);
     assert.deepEqual(calls, []);
 });
-
-test('a remote Mesh departure removes peer presence without triggering local idle scale-in', async t => {
-    const { mesh, calls } = await setup(t);
-    const socket = { readyState: 1, serverId: 'platform', organizationId: 'tenant', send() {} };
-    mesh.addOrganizationSocket('tenant', socket);
-    mesh.removeSocketFromAllOrgServers(socket);
-    await setImmediate();
-    await advance(t, 1000);
-    assert.deepEqual(calls, []);
-    assert.equal(mesh.organizations.has('tenant'), false);
-});
-
-test('closing an organization uses socket closure without sending a removal message', async t => {
-    const { mesh, server } = await setup(t, { minimum: 1 });
-    const order = [];
-    mesh.addOrganizationSocket('tenant', { readyState: 1,
-        send: body => order.push(JSON.parse(body).method), close: () => order.push('close') });
-    server.emit('orgDisconnected', { organizationId: 'tenant' });
-    assert.deepEqual(order, ['close']);
-});
-
 
 test('Socket reports connected once per local cycle and IPC emits once across workers', async t => {
     const { server, managers, connect } = await setup(t, { minimum: 1, workers: 2 });

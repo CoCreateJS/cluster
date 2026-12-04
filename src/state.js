@@ -190,9 +190,8 @@ export function getServerObject(data = {}) {
         execute: 'db.object.update',
         array: 'servers',
         object: {
-            uuid: server.documentUuid ?? server.id,
-            server_id: server.id,
-            ...data
+            ...data,
+            uuid: server.id
         },
         upsert: true,
         broadcast: true,
@@ -537,7 +536,7 @@ export function reboot(payload = {}, fromEvent = false) {
     if (server.state) server.state.status = 'REBOOTING';
     
     if (server.cluster) {
-        server.cluster.send({ execute: 'mesh.node_status_update', server_id: server.id, status: 'REBOOTING' });
+        server.cluster.send({ execute: 'mesh.node_status_update', serverId: server.id, broadcast: true, status: 'REBOOTING' });
     }
     save();
 
@@ -617,7 +616,8 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
     if (server.cluster) {
         server.cluster.send({
             execute: 'mesh.node_status_update',
-            server_id: server.id,
+            serverId: server.id,
+            broadcast: true,
             status: (server.state?.status || 'STOPPED').toLowerCase(),
             reason: reason
         });

@@ -7,7 +7,7 @@ import { init as initApi } from '../../api/src/server.js';
 import { init as initManager } from '../src/manager.js';
 
 const serverId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
-const create = { execute: 'api.cloud', endpoint: 'create-instance', method: 'post', data: { server_id: serverId } };
+const create = { execute: 'api.cloud', endpoint: 'create-instance', method: 'post', data: { serverId: serverId } };
 const update = id => ({ execute: 'db.object.update', array: 'servers', object: { _id: id, primary: { status: 'running' } } });
 
 async function post(manager, input) {

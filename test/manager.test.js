@@ -16,10 +16,10 @@ test('manager serializes only connection fields and directly sends the existing 
     t.mock.method(globalThis, 'fetch', async (url, options) => {
         assert.equal(url, 'https://parent.test/manager');
         assert.equal(options.headers.Authorization, 'Bearer test-only-key');
-        assert.deepEqual(JSON.parse(options.body), { execute: 'db.object.update', array: 'servers', object: { _id: 'server-1', worker2: { status: 'running' } } });
-        return Response.json({ object: [{ _id: 'server-1' }] });
+        assert.deepEqual(JSON.parse(options.body), { execute: 'db.object.update', array: 'servers', object: { uuid: 'server-1', worker2: { status: 'running' } } });
+        return Response.json({ object: [{ uuid: 'server-1' }] });
     });
-    const result = await manager.send({ execute: 'db.object.update', array: 'servers', object: { _id: 'server-1', worker2: { status: 'running' } }, organizationId: 'tenant', host: 'tenant.test', apikey: 'excluded' });
+    const result = await manager.send({ execute: 'db.object.update', array: 'servers', object: { uuid: 'server-1', worker2: { status: 'running' } }, organizationId: 'tenant', host: 'tenant.test', apikey: 'excluded' });
     assert.equal(result.object[0]._id, 'server-1');
 });
 
@@ -54,7 +54,7 @@ async function setupState(t, { primary = true, failedMirror = false } = {}) {
             if (failedMirror) throw new Error('offline');
         } },
         db: { execute: async request => {
-            if (request.execute === 'db.object.read') return { object: [{ _id: 'server-1', primary: { status: 'running' } }] };
+            if (request.execute === 'db.object.read') return { object: [{ uuid: 'server-1', primary: { status: 'running' } }] };
             order.push('local'); writes.push(structuredClone(request)); return { object: [request.object] };
         } }
     };
@@ -89,7 +89,7 @@ test('manager failures log phase and node context without credentials or raw res
     t.mock.method(console, 'error', (...args) => logs.push(args));
     const manager = await init({ isPrimary: true, id: 'local-server', cluster_id: 'cluster-1', fetch: Fetch });
     Object.assign(manager, { organizationId: 'parent', host: 'parent.test', apiKey: 'private-manager-key' });
-    const request = { method: 'post', endpoint: 'create-instance', data: { server_id: 'new-server', cluster_id: 'cluster-1' } };
+    const request = { method: 'post', endpoint: 'create-instance', data: { serverId: 'new-server', cluster_id: 'cluster-1' } };
     for (const [phase, respond] of [
         ['transport', () => { throw Object.assign(new TypeError('private-manager-key'), { cause: { code: 'ECONNRESET' } }); }],
         ['http-response', () => new Response('private-provider-error', { status: 503 })],
@@ -104,7 +104,7 @@ test('manager failures log phase and node context without credentials or raw res
         assert.equal(logs.length, before + 1);
         const entry = logs.at(-1)[1];
         assert.equal(entry.phase, phase);
-        assert.equal(entry.server_id, 'new-server');
+        assert.equal(entry.serverId, 'new-server');
         assert.equal(entry.cluster_id, 'cluster-1');
         assert.equal(entry.endpoint, 'create-instance');
     }

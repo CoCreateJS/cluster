@@ -191,7 +191,7 @@ async function loadPeers(server, filter) {
     const peers = response?.object;
     return peers
         .filter(peer => serverIdentity(peer) && serverIdentity(peer) !== server.id && peer.ip)
-        .map(peer => ({ uuid: peer.uuid, server_id: serverIdentity(peer), ip: peer.ip }));
+        .map(peer => ({ uuid: peer.uuid, ip: peer.ip }));
 }
 
 function forwardConnection(server, client, port, peers) {
