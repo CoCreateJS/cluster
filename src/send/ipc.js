@@ -101,8 +101,8 @@ export function init(server, pendingPromises) {
                 local.push(Promise.resolve().then(() => server.socket.send({ ...payload })));
             }
             const fromAnotherProcess = payload.serverId !== server.id || !matchesOriginWorker(payload, server.workerId);
-            if (canExecute && fromAnotherProcess && server.emitMatching) {
-                local.push(Promise.resolve().then(() => server.emitMatching(payload.execute, { ...payload })));
+            if (canExecute && fromAnotherProcess) {
+                local.push(Promise.resolve().then(() => server.emitAsync(payload.execute, { ...payload })));
             }
             return Promise.all(local).then(() => payload);
         } else if (canExecute) {

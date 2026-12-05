@@ -100,7 +100,7 @@ test('leaves organization lookup to the accepting node when affinity is enabled'
     const socket = new PassThrough();
     const hello = clientHello('tenant.example.test');
     const server = {
-        state: { isProxying: false },
+        state: { isProxy: false },
         tcp: { affinity: 'organization', organizationBySocket: new WeakMap() },
         db: { getOrganization: async () => ({ uuid: 'org-1' }) }
     };
@@ -120,7 +120,7 @@ test('peer-forwarding nodes bypass SNI inspection and organization lookup', asyn
     const hello = clientHello('tenant.example.test');
     let lookups = 0;
     const server = {
-        state: { isProxying: true },
+        state: { isProxy: true },
         tcp: { affinity: 'organization', organizationBySocket: new WeakMap() },
         db: { getOrganization: async () => { lookups++; return { uuid: 'org-1' }; } }
     };
@@ -132,11 +132,27 @@ test('peer-forwarding nodes bypass SNI inspection and organization lookup', asyn
     socket.destroy();
 });
 
+test('an explicit isProxy false disables dynamic proxy affinity handling', async () => {
+    const socket = new PassThrough();
+    let lookups = 0;
+    const server = {
+        isProxy: false,
+        state: { isProxy: true },
+        tcp: { affinity: 'organization', organizationBySocket: new WeakMap() },
+        db: { getOrganization: async () => { lookups++; return { uuid: 'org-1' }; } }
+    };
+    const pending = inspectOrganizationAffinity(server, socket);
+    socket.write(clientHello('tenant.example.test'));
+    assert.deepEqual(await pending, { host: 'tenant.example.test', organizationId: 'org-1' });
+    assert.equal(lookups, 1);
+    socket.destroy();
+});
+
 test('affinity-disabled nodes bypass SNI inspection and organization lookup', async () => {
     const socket = new PassThrough();
     let lookups = 0;
     const server = {
-        state: { isProxying: false },
+        state: { isProxy: false },
         tcp: { affinity: null, organizationBySocket: new WeakMap() },
         db: { getOrganization: async () => { lookups++; return { uuid: 'org-1' }; } }
     };
@@ -161,7 +177,7 @@ test('peeks SNI, resolves organization, and forwards the original TLS stream', a
     const organizationBySocket = new WeakMap();
     const lookups = [];
     const server = {
-        state: { isProxying: false },
+        state: { isProxy: false },
         tcp: { affinity: 'organization', organizationBySocket },
         db: { getOrganization: async query => {
             lookups.push(query);

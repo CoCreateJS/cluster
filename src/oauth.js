@@ -262,16 +262,18 @@ export function init(server) {
             let userId;
             if (name === 'decision' && request.body.approved === true) {
                 const sessionToken = cookieToken(req);
-                if (sessionToken && server.authenticate?.decodeToken) {
-                    const session = await server.authenticate.decodeToken(
-                        sessionToken, organization.uuid, undefined, host
-                    );
-                    if (session?.expires > Date.now()) userId = session.userId;
+                if (sessionToken && server.authenticate?.read) {
+                    const session = await server.authenticate.read({
+                        organizationId: organization.uuid, host,
+                        userId: request.body.userId, clientId: request.body.clientId,
+                        token: sessionToken
+                    });
+                    if (session?.userId) userId = session.userId;
                 }
             }
             const payload = {
                 execute: `workflow.oauth.${name}`,
-                data: { request },
+                oauth: { request },
                 organizationId: organization.uuid,
                 host,
                 ...(userId && { userId, key_id: userId })

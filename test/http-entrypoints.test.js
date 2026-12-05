@@ -6,8 +6,8 @@ import { init as initApi } from '../../api/src/server.js';
 import { init as initWorkflow } from '../../workflow/src/server.js';
 import HTTP from '../src/http.js';
 
-const operation = { execute: 'api.cloud', endpoint: 'create-instance', method: 'post', data: { value: 1 } };
-const workflow = { execute: 'workflow.scale', workflow: { value: 1 } };
+const operation = { execute: 'api.cloud.create-instance', data: { value: 1 } };
+const workflow = { execute: 'workflow.scale', scale: { value: 1 } };
 const update = { execute: 'db.object.update', array: 'servers', object: { status: 'running' } };
 
 async function setup(check = () => false) {
@@ -97,7 +97,7 @@ test('the HTTP edge supplies host scope, strips the key and dispatches authorize
 test('HTTP authorization cannot change dispatch targets', async () => {
     for (const [input, field, value] of [
         [operation, 'organizationId', 'victim'], [operation, 'host', 'victim.test'],
-        [operation, 'endpoint', 'delete-instance'], [workflow, 'execute', 'workflow.other'],
+        [operation, 'execute', 'api.cloud.delete-instance'], [{ ...operation, method: 'post' }, 'method', 'get'], [workflow, 'execute', 'workflow.other'],
         [update, 'array', 'contacts'], [workflow, 'managedOrganization', 'victim']
     ]) {
         const { server, calls } = await setup(envelope => {
@@ -128,28 +128,27 @@ test('HTTP dispatch runs the API pipeline using sanitized input', async () => {
         reads.push(request.array);
         assert.equal(request.organizationId, 'platform');
         return { object: request.array === 'apis' ? [{
-            uuid: 'cloud-id', name: 'cloud', resolved: true, url: 'https://provider.test'
-        }] : [] };
+            uuid: 'cloud-id', name: 'cloud', url: 'https://provider.test'
+        }] : [{ name: 'create-instance', enabled: true, resolved: true, data: { allowed: true } }] };
     };
     server.api = await initApi(server);
     const result = await invoke(server, operation);
     assert.equal(result.status, 200);
-    assert.deepEqual(result.body.data, { allowed: true });
+    assert.deepEqual(result.body.cloud, { allowed: true });
     assert.equal(result.body.apikey, undefined);
     assert.deepEqual(reads, ['apis', 'endpoints']);
 });
 
 test('HTTP dispatch executes the named workflow and sends its evaluated result', async () => {
-    const { server } = await setup(envelope => ({ authorized: { ...envelope, workflow: { allowed: true } } }));
+    const { server } = await setup(envelope => ({ authorized: { ...envelope, scale: { allowed: true } } }));
     server.db.execute = async request => {
         assert.equal(request.organizationId, 'platform');
         assert.deepEqual(request.filter.query, { name: 'scale' });
-        return { object: [{ name: 'scale', enabled: true, actions: { '$payload.data': { accepted: '$payload.workflow.allowed' } } }] };
+        return { object: [{ name: 'scale', enabled: true, actions: { '$payload.scale': { accepted: true } } }] };
     };
     server.workflow = await initWorkflow(server);
     const result = await invoke(server, workflow);
     assert.equal(result.status, 200);
-    assert.equal(result.body.data.accepted, true);
-    assert.deepEqual(result.body.workflow, { allowed: true });
+    assert.deepEqual(result.body.scale, { accepted: true });
     assert.equal(result.body.apikey, undefined);
 });

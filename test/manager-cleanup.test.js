@@ -108,7 +108,7 @@ async function setup(t, { failProvisioning = false } = {}) {
 test('Manager sends an authorized provisioning workflow to the platform transport', async t => {
     const { manager, makeManager, parentWrites, outbound, inventories } = await setup(t);
     const payload = { execute: 'workflow.createOrganizationServer', organizationId: 'forged',
-        managedOrganization: 'forged', workflow: { _id: 'tenant-cluster', deployment: { cloud: 'cloud', region: 'test-region', type: 'small' } } };
+        managedOrganization: 'forged', createOrganizationServer: { _id: 'tenant-cluster', deployment: { cloud: 'cloud', region: 'test-region', type: 'small' } } };
     const result = await manager.send({ ...payload, apikey: 'excluded' });
     assert.equal(result.data.id, 'instance');
     const serverId = result.data.server.uuid;
@@ -169,7 +169,7 @@ test('a provider failure reaches Manager and marks the platform inventory failed
     t.mock.method(console, 'error', () => {});
     await assert.rejects(manager.send({
         execute: 'workflow.createOrganizationServer',
-        workflow: { _id: 'tenant-cluster', deployment: { cloud: 'cloud', region: 'test-region', type: 'small' } }
+        createOrganizationServer: { _id: 'tenant-cluster', deployment: { cloud: 'cloud', region: 'test-region', type: 'small' } }
     }), error => {
         assert.equal(error.response?.status, 400);
         assert.match(JSON.stringify(error.response.data.error), /Provider rejected deployment/);
@@ -185,7 +185,7 @@ test('managed provisioning mirrors inventory to the tenant organization', {
     const { manager, inventories } = await setup(t);
     const result = await manager.send({
         execute: 'workflow.createOrganizationServer',
-        workflow: { _id: 'tenant-cluster', deployment: { cloud: 'cloud', region: 'test-region', type: 'small' } }
+        createOrganizationServer: { _id: 'tenant-cluster', deployment: { cloud: 'cloud', region: 'test-region', type: 'small' } }
     });
     assert.equal(inventories.get('tenant:' + result.data.server.uuid)?.['deployment.id'], 'instance');
 });

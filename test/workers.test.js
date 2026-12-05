@@ -68,12 +68,31 @@ test('startup configuration stays private and does not pretend planned workers a
 
 test('single-process identity stays separate from live child count', t => {
     const { workers, server } = setup(t, 0);
+    assert.equal(server.isPrimary, true);
     assert.equal(workers.workerId, 1);
     assert.equal(server.workerId, 1);
     assert.equal(server.isWorker, true);
     assert.equal(workers.size, 0);
     const child = workers.add();
     assert.equal(child.id, 2, 'the primary worker ID is not assigned to a new child');
+});
+
+test('process roles are independent for zero, one, and multiple configured workers', () => {
+    for (const count of [0, 1, 3]) {
+        const server = {};
+        const workers = new Workers(server);
+        workers.configureWorkers(count);
+        assert.equal(server.isPrimary, true);
+        assert.equal(server.isWorker, count === 0);
+        assert.equal(workers.isPrimary, true);
+    }
+
+    const server = {};
+    const workers = new Workers(server);
+    workers.isPrimary = false;
+    workers.configureWorkers(1);
+    assert.equal(server.isPrimary, false);
+    assert.equal(server.isWorker, true);
 });
 
 test('add passes custom environment options while preserving runtime bootstrap identity', t => {

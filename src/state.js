@@ -141,6 +141,7 @@ async function applyTelemetryState(data = {}) {
     }
 
     const proxyPolicies = configuredPolicies(stateConfig.proxy);
+    if (server.isProxy === false) return;
     const proxyOn = proxyPolicies.some(rule => {
         const value = telemetryMetric(data, rule.metric).max;
         return Number.isFinite(value) && value >= rule.on;
@@ -149,8 +150,8 @@ async function applyTelemetryState(data = {}) {
         const value = telemetryMetric(data, rule.metric).min;
         return Number.isFinite(value) && value <= rule.off;
     });
-    if (!server.state.isProxying && proxyOn) await proxy(true, true);
-    else if (server.state.isProxying && proxyOff) await proxy(false, true);
+    if (!server.state.isProxy && proxyOn) await proxy(true);
+    else if (server.state.isProxy && proxyOff) await proxy(false);
 }
 
 /**
@@ -280,6 +281,13 @@ export async function save(overrideStatus) {
         const payloadData = {
             ip: server.ip,
             host: server.host,
+            // Keep configured capability flags separate from dynamic State.
+            ...(server.isDNS !== undefined && { isDNS: server.isDNS }),
+            ...(server.isProxy !== undefined && { isProxy: server.isProxy }),
+            state: {
+                isDNS: Boolean(server.state?.isDNS),
+                isProxy: Boolean(server.state?.isProxy)
+            },
             status: (server.state?.status || 'RUNNING').toLowerCase(), // OS level status: 'running', 'rebooting', 'stopped'
             totalWorkers: server.workers.size,
             deployment: server.deployment,
@@ -477,14 +485,31 @@ export async function drain(value = true, internalCall = false) {
 
 /** Proxies newly accepted TCP connections to peers while preserving active streams. */
 export async function proxy(value = true, internalCall = false) {
-    const isProxying = typeof value === 'boolean'
+    const isProxy = typeof value === 'boolean'
         ? value
         : Boolean(value && value.value !== undefined ? value.value : true);
-    if (!server?.state || server.state.isProxying === isProxying) return;
-    server.state.isProxying = isProxying;
+    if (isProxy && server?.isProxy === false) return;
+    if (!server?.state || server.state.isProxy === isProxy) return;
+    server.state.isProxy = isProxy;
     if (!internalCall && server.send) {
-        await server.send({ execute: 'proxy', value: isProxying, broadcast: true });
+        await server.send({ execute: 'proxy', value: isProxy, broadcast: true });
     }
+    // The primary publishes dynamic state separately from configuration after
+    // worker telemetry has propagated through the normal IPC event.
+    if (server.isPrimary) await save();
+}
+
+/** Marks this node as DNS-only for routing, while preserving configured intent. */
+export async function dns(value = true, internalCall = false) {
+    const isDNS = typeof value === 'boolean'
+        ? value
+        : Boolean(value && value.value !== undefined ? value.value : true);
+    if (!server?.state || server.state.isDNS === isDNS) return;
+    server.state.isDNS = isDNS;
+    if (!internalCall && server.send) {
+        await server.send({ execute: 'dns', value: isDNS, broadcast: true });
+    }
+    if (server.isPrimary) await save();
 }
 
 /**
@@ -611,7 +636,6 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
 
     // Step 1: Execute primary drain
     await drain(true, true);
-    await server.dns?.stop();
 
     // Step 2: Notify mesh cluster
     if (server.cluster) {
@@ -763,6 +787,7 @@ export async function init(serverInstance) {
     server.on('shed', payload => shed(payload));
     server.on('drain', payload => drain(payload));
     server.on('proxy', payload => proxy(payload, true));
+    server.on('dns', payload => dns(payload, true));
     if (!server.isPrimary) {
         server.on('telemetry', payload => {
             applyTelemetryState(payload?.data || payload).catch(error => {
@@ -786,13 +811,15 @@ export async function init(serverInstance) {
         isShedding: false,
         isDraining: false,
         isShuttingDown: false,
-        isProxying: false,
+        isDNS: false,
+        isProxy: false,
         sheddingOrgs: new Set(),
         getServerObject,
         save,
         cordon,
         shed,
         drain,
+        dns,
         proxy,
         restart,
         reboot,

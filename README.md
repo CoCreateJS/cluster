@@ -221,6 +221,10 @@ server from starting; credentials are never logged by the handler.
 Cloud startup data contains node identity, host, and bootstrap storage, but no
 CoCreate API key. The runtime obtains that key after storage is available.
 
+### Authoritative DNS
+
+Authoritative DNS is provided by the standalone [`@cocreate/dns`](https://github.com/CoCreateJS/dns) module. `@cocreate/server` initializes its API in every process and starts its UDP and TCP listeners in worker processes. Node's shared listeners distribute DNS queries across the workers; in single-process mode, the primary also runs as the worker. Cluster does not implement DNS packet handling. Its deployment metadata may still carry DNS provider selections as described below.
+
 ### Workflow-owned server DNS
 
 The selected POPs are stored as the `deployment.dns` array on server inventory, alongside
@@ -371,6 +375,8 @@ Worker-local State policies are loaded from the `state` system configuration and
     cordon: { memory: { on: 90, off: 85 } }
 }
 ```
+
+`server.isDNS` and `server.isProxy` are optional feature settings, enabled unless explicitly `false`. DNS initialization respects `server.isDNS`; TCP proxy capability and its telemetry policy respect `server.isProxy`. These properties stay separate from dynamic `server.state.isDNS` and `server.state.isProxy`; use `await server.state.dns(true)` or `await server.state.proxy(true)` to change runtime state across the node. Dynamic state is published separately so DNS omits DNS-only and actively proxying nodes from application answers, while TCP forwarding avoids those peers.
 
 Proxy and cordon thresholds are State policy. Telemetry only flushes on the configured metric checkpoints and emits the aggregate; the `flush` settings live in the telemetry configuration.
 
@@ -909,3 +915,7 @@ these confirmed signals for its own organization: minClusterSize zero permits th
 scaleIn lifecycle, while CPU/memory alone cannot remove the final node. Socket Server's
 existing grace period and IPC worker aggregation remain responsible for local activity
 tracking; the own organization can report idle without unloading services needed for shutdown.
+# Event API
+
+The server `on`, `once`, `off`, and `emit` methods delegate to `@cocreate/events/core`. Event names match exactly, while expression subscriptions use CoCreate Evaluate. IPC and Socket remain responsible for communication between separate runtimes.
+

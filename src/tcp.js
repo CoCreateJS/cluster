@@ -167,7 +167,7 @@ export async function resolveOrganizationForHost(server, host) {
 
 /** Resolve organization context only for locally accepted affinity connections. */
 export async function inspectOrganizationAffinity(server, socket, config = server.tcp) {
-    if (server.state?.isProxying || config?.affinity !== 'organization') return null;
+    if ((server.isProxy !== false && server.state?.isProxy) || config?.affinity !== 'organization') return null;
     const host = await readClientHelloServerName(socket);
     if (!host) return null;
     const organization = await resolveOrganizationForHost(server, host);
@@ -190,7 +190,8 @@ async function loadPeers(server, filter) {
     });
     const peers = response?.object;
     return peers
-        .filter(peer => serverIdentity(peer) && serverIdentity(peer) !== server.id && peer.ip)
+        .filter(peer => serverIdentity(peer) && serverIdentity(peer) !== server.id && peer.ip &&
+            !peer.state?.isDNS && !peer.state?.isProxy)
         .map(peer => ({ uuid: peer.uuid, ip: peer.ip }));
 }
 
@@ -267,7 +268,7 @@ function createListener(server, application, port) {
                 const config = await resolveTcpConfig(server, server.tcp.config);
                 if (!isAvailable()) return;
 
-                if (server.state?.isProxying) {
+                if (server.isProxy !== false && server.state?.isProxy) {
                     const peers = await loadPeers(server, config.filter);
                     if (!isAvailable()) return;
                     release();

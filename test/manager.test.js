@@ -61,7 +61,7 @@ test('manager failures log phase and node context without credentials or raw res
     t.mock.method(console, 'error', (...args) => logs.push(args));
     const config = { get: () => ({ organizationId: 'parent', host: 'parent.test', apiKey: 'private-manager-key' }) };
     const manager = await init({ config, id: 'local-server', cluster_id: 'cluster-1', fetch: Fetch });
-    const request = { execute: 'workflow.createOrganizationServer', data: { serverId: 'new-server', cluster_id: 'cluster-1' } };
+    const request = { execute: 'workflow.createOrganizationServer', createOrganizationServer: { serverId: 'new-server', cluster_id: 'cluster-1' } };
     for (const [phase, respond] of [
         ['transport', () => { throw Object.assign(new TypeError('private-manager-key'), { cause: { code: 'ECONNRESET' } }); }],
         ['http-response', () => new Response('private-provider-error', { status: 503 })],

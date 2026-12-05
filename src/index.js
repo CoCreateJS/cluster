@@ -16,7 +16,7 @@
  *
  ********************************************************************************/
 
-import { EventEmitter } from 'node:events';
+import { on as sharedOn, once as sharedOnce, off as sharedOff, emit as sharedEmit } from '@cocreate/events/core';
 import { SocketMesh, IPC } from './send/index.js';
 import { uuid, getClientInfo, serverQuery } from '@cocreate/utils';
 import getDeployment from './getDeployment.js';
@@ -29,7 +29,10 @@ import ApiKey from './apikey.js';
 import OAuth from './oauth.js';
 import Repository from './repository/index.js';
 import Workers from './workers.js';
-import DNS from './dns.js';
+
+const optionalBoolean = value => value === undefined
+    ? undefined
+    : value === true || value === 'true';
 
 export { Workers as ClusterManager } from './workers.js';
 
@@ -40,12 +43,13 @@ export { Workers as ClusterManager } from './workers.js';
  * @environment server
  */
 export class CoCreateServer {
-    #emitter = new EventEmitter();
-    #expressions = new EventEmitter();
-
     constructor() {
         this.id = process.env.serverId || null;
         this.isInitialized = false;
+        if (process.env.SERVER_IS_DNS !== undefined)
+            this.isDNS = optionalBoolean(process.env.SERVER_IS_DNS);
+        if (process.env.SERVER_IS_PROXY !== undefined)
+            this.isProxy = optionalBoolean(process.env.SERVER_IS_PROXY);
         this.fetch = Fetch;
         this.responseListeners = new Map();
 
@@ -63,46 +67,17 @@ export class CoCreateServer {
         this.send = IPC.init(this, this.workers.pendingPromises);
     }
 
-    /** Public Event API delegates (keeps prototype clean from standard EventEmitter bloat)  * @private
+    /** Public event API delegates to the runtime shared event system. * @private
  * @environment server
  */
-    #eventEmitter(event) {
-        return typeof event === 'string' && event.includes('$') ? this.#expressions : this.#emitter;
-    }
-
-    on(event, listener) { this.#eventEmitter(event).on(event, listener); return this; }
-    once(event, listener) { this.#eventEmitter(event).once(event, listener); return this; }
-    off(event, listener) { this.#eventEmitter(event).off(event, listener); return this; }
-    emit(event, ...args) { return this.#eventEmitter(event).emit(event, ...args); }
-
-    async emitMatching(event, payload) {
-        const expressions = this.#expressions.eventNames();
-        if (typeof event !== 'string' || !expressions.length) return [];
-        return (await Promise.all(expressions.map(async expression => {
-            // Evaluate invokes operators with its own context. Bind native string methods to the name.
-            const node = new Proxy(Object(event), {
-                get(target, key) {
-                    const value = target[key];
-                    return typeof value === 'function' ? value.bind(event) : value;
-                }
-            });
-            const match = typeof this.evaluate === 'function'
-                ? await this.evaluate({ executeAST: expression, node, payload })
-                : expression;
-            if (match !== true && match !== event) return [];
-            return Promise.all(this.#expressions.rawListeners(expression)
-                .map(listener => listener.call(this.#expressions, payload)));
-        }))).flat();
-    }
-
+    on(event, listener) { sharedOn(event, listener); return this; }
+    once(event, listener) { sharedOnce(event, listener); return this; }
+    off(event, listener) { sharedOff(event, listener); return this; }
+    emit(event, payload) { return sharedEmit(event, payload); }
     async emitAsync(event, payload) {
-        const [exact, matched] = await Promise.all([
-            Promise.all(this.#emitter.rawListeners(event)
-                .map(listener => listener.call(this.#emitter, payload))),
-            this.emitMatching(event, payload)
-        ]);
-        const replies = [...exact, ...matched];
-        return replies.find(reply => reply?.uuid === payload.uuid) || payload;
+        const dispatchPayload = { ...payload, await: true };
+        const result = await sharedEmit(event, dispatchPayload);
+        return result === dispatchPayload ? payload : result;
     }
 
 
@@ -134,16 +109,27 @@ export class CoCreateServer {
 
         this.isInitialized = true;
 
-        this.state = await State.init(this);
-
         const config = await this.config.prompt({
             'organizationId': '',
             'host': '',
-            'serverId': ''
+            'serverId': '',
+            'isDNS': this.isDNS,
+            'isProxy': this.isProxy
         });
+
+        const configuredDNS = config.isDNS ?? this.config.get('isDNS');
+        const configuredProxy = config.isProxy ?? this.config.get('isProxy');
+        if (configuredDNS !== undefined && configuredDNS !== null) this.isDNS = optionalBoolean(configuredDNS);
+        if (configuredProxy !== undefined && configuredProxy !== null) this.isProxy = optionalBoolean(configuredProxy);
 
         this.organizationId = this.organizationId || config.organizationId || null;
         this.host = config.host || null;
+
+        // Resolve both process responsibilities before initializing modules or forking.
+        this.workers.configureWorkers(this.config.get('workers'));
+        this.isPrimary = this.workers.isPrimary;
+        this.isWorker = this.workers.isWorker;
+        this.state = await State.init(this);
 
         if (this.isPrimary) {
             if (config.serverId) {
@@ -172,11 +158,6 @@ export class CoCreateServer {
             }
             persistedServer = response.object[0];
         }
-        // Configure the local worker collection
-        this.workers.configureWorkers(this.config.get('workers'));
-        this.dns = await DNS(this);
-        if (this.isPrimary) await this.dns.start();
-
         try {
             await ApiKey.init(this);
         } catch {

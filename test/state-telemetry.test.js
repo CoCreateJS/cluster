@@ -50,20 +50,25 @@ test('worker State applies configured proxy and cordon thresholds from local tel
         memory: { min: 74, max: 76 }
     } });
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(server.state.isProxying, true);
+    assert.equal(server.state.isProxy, true);
     assert.equal(server.state.isCordon, false);
 
     server.emit('telemetry', { data: {
         memory: { min: 88, max: 91 }
     } });
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(server.state.isProxying, true);
+    assert.equal(server.state.isProxy, true);
     assert.equal(server.state.isCordon, true);
 
     server.emit('telemetry', { data: {
         memory: { min: 59, max: 84 }
     } });
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(server.state.isProxying, false);
+    assert.equal(server.state.isProxy, false);
     assert.equal(server.state.isCordon, false);
+
+    server.isProxy = false;
+    server.emit('telemetry', { data: { memory: { min: 80, max: 90 } } });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(server.state.isProxy, false, 'explicit false disables the proxy telemetry policy');
 });

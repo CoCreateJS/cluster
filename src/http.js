@@ -157,8 +157,11 @@ async function handleTransport(server, req, res) {
         let userId;
         if (token && server.authenticate) {
             try {
-                const session = await server.authenticate.decodeToken(token, organization.uuid, undefined, host);
-                if (session?.userId && session.expires > Date.now()) userId = session.userId;
+                const session = await server.authenticate.read({
+                    organizationId: organization.uuid, host,
+                    userId: payload.userId, clientId: payload.clientId, token
+                });
+                if (session?.userId) userId = session.userId;
             } catch { /* Invalid sessions remain anonymous. */ }
         }
 

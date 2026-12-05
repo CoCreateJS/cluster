@@ -14,7 +14,7 @@ test('manager sends in platform scope with a trusted managed organization refere
     assert.equal(typeof server.manager.send, 'function');
     assert.equal(service?.createServer, undefined);
     const payload = {
-        execute: 'api.platform-cloud', method: 'post', endpoint: 'create-instance',
+        execute: 'api.platform-cloud.create-instance',
         organizationId: 'untrusted-scope', managedOrganization: 'untrusted-tenant',
         host: 'tenant.test', apikey: 'payload-key',
         socketId: 'socket-1', clientId: 'client-1', broadcastSender: true,
@@ -68,7 +68,7 @@ test('manager connection is frozen after its send method is attached', async t =
         assert.equal(payload.managedOrganization, 'tenant');
         return Response.json({ success: true });
     });
-    assert.deepEqual(await server.manager.send({ execute: 'api.aws', method: 'post', endpoint: 'create-instance' }), { success: true });
+    assert.deepEqual(await server.manager.send({ execute: 'api.aws.create-instance', method: 'post' }), { success: true });
 });
 
 

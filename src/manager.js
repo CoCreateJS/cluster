@@ -41,9 +41,10 @@ export async function init(server) {
             } catch (error) {
                 httpStatus = error.response?.status || httpStatus;
                 if (error.response) phase = 'http-response';
+                const executeKey = payload?.execute?.split('.')?.[1];
                 console.error('[@cocreate/cluster] Manager request failed; platform notification pending:', {
-                    phase, httpStatus, execute: payload?.execute, endpoint: payload?.endpoint,
-                    serverId: payload?.data?.serverId || payload?.object?.serverId || payload?.object?.uuid || server.id,
+                    phase, httpStatus, execute: payload?.execute, method: payload?.method,
+                    serverId: payload?.[executeKey]?.serverId || payload?.data?.serverId || payload?.object?.serverId || payload?.object?.uuid || server.id,
                     cluster_id: payload?.data?.cluster_id || server.cluster_id,
                     error_code: error?.cause?.code || error?.code || error?.name
                 });
