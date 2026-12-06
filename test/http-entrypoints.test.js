@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import Authorize from '../../authorize/src/index.js';
 import { init as initApi } from '../../api/src/server.js';
 import { init as initWorkflow } from '../../workflow/src/server.js';
-import HTTP from '../src/http.js';
+import HTTP from '../../http/src/index.js';
 
 const operation = { execute: 'api.cloud.create-instance', data: { value: 1 } };
 const workflow = { execute: 'workflow.scale', scale: { value: 1 } };
@@ -14,6 +14,7 @@ async function setup(check = () => false, authenticate) {
     const calls = [];
     const server = {
         routes: new Map(), responseListeners: new Map(),
+        config: { get: key => key === 'ports' ? {} : null },
         tls: { createHttpsOptions: () => ({}) },
         authorize: { ...Authorize, check: async envelope => {
             calls.push(['authorize', structuredClone(envelope)]);
@@ -40,14 +41,15 @@ async function setup(check = () => false, authenticate) {
             return envelope;
         }
     };
-    await HTTP.init(server);
+    Object.assign(server, await HTTP.init(server));
     return { server, calls };
 }
 
-test('HTTP initialization activates the TCP listeners after application servers are ready', async () => {
+test('HTTP initialization returns application servers without attaching sockets or starting listeners', async () => {
     let listenCalls = 0;
     const server = {
         routes: new Map(), responseListeners: new Map(),
+        config: { get: key => key === 'ports' ? {} : null },
         tls: { createHttpsOptions: () => ({}) },
         socket: { attach() {} },
         tcp: { async listen() {
@@ -57,9 +59,32 @@ test('HTTP initialization activates the TCP listeners after application servers 
         } }
     };
 
-    await HTTP.init(server);
+    const listeners = await HTTP.init(server);
 
-    assert.equal(listenCalls, 1);
+    assert.ok(listeners.http);
+    assert.ok(listeners.https);
+    assert.equal(server.http, undefined);
+    assert.equal(server.https, undefined);
+    assert.equal(listenCalls, 0);
+});
+
+test('HTTP redirect uses the HTTPS port from server configuration', async () => {
+    const server = {
+        routes: new Map(), responseListeners: new Map(),
+        config: { get: key => key === 'ports' ? { https: 8443 } : null },
+        tls: { createHttpsOptions: () => ({}) }
+    };
+    const { http } = await HTTP.init(server);
+    let status;
+    let headers;
+
+    http.emit('request', { url: '/path', headers: { host: 'tenant.example' } }, {
+        writeHead(code, responseHeaders) { status = code; headers = responseHeaders; },
+        end() {}
+    });
+
+    assert.equal(status, 301);
+    assert.equal(headers.Location, 'https://tenant.example:8443/path');
 });
 
 test('HTTP session auth mutates payload to the verified identity and uses the independent bearer token', async () => {

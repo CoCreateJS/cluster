@@ -1,7 +1,7 @@
 {
   "name": "@cocreate/cluster",
   "version": "4.0.0",
-  "description": "A secure, stateless, clustered headless server built for high-performance multi-tenancy, real-time collaboration, and sandboxed AST execution.",
+  "description": "A secure, stateless, clustered headless server runtime for high-performance multi-tenancy, real-time collaboration, and sandboxed AST execution.",
   "keywords": [
     "stateless-server",
     "headless-architecture",

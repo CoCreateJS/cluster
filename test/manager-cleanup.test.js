@@ -8,7 +8,7 @@ import workflowSeed from '../../../app/src/apps/workflows/config/server.js';
 import Authorize from '../../authorize/src/index.js';
 import { collectTerminatingServers, deleteServer } from '../../autoscaler/src/cleanup.js';
 import { init as initWorkflow } from '../../workflow/src/server.js';
-import HTTP from '../src/http.js';
+import HTTP from '../../http/src/index.js';
 import Fetch from '../src/fetch.js';
 import { init as initManager } from '../src/manager.js';
 
@@ -71,7 +71,7 @@ async function setup(t, { failProvisioning = false } = {}) {
     };
     parent.authorize = Authorize.init(parent);
     parent.workflow = await initWorkflow(parent);
-    await HTTP.init(parent);
+    Object.assign(parent, await HTTP.init(parent));
     // Use loopback HTTP for the network hop and the production HTTPS dispatch handler.
     const listener = createServer(parent.https.listeners('request')[0]);
     listener.listen(0, '127.0.0.1');

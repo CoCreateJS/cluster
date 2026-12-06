@@ -22,7 +22,6 @@ import { uuid, getClientInfo, serverQuery } from '@cocreate/utils';
 import getDeployment from './getDeployment.js';
 import Manager from './manager.js';
 import Fetch from './fetch.js';
-import http from './http.js';
 import State, { loadStateConfig } from './state.js';
 import ApiKey from './apikey.js';
 import OAuth from './oauth.js';
@@ -81,8 +80,16 @@ export class CoCreateServer {
 
 
     #closeEdgeListeners() {
-        if (!this.isWorker) return;
-        this.tcp?.close();
+        if (!this.isWorker) return Promise.resolve();
+        if (this.tcp) {
+            return this.tcp.close();
+        }
+        const listeners = [this.http, this.https].filter(listener => listener?.listening);
+        for (const listener of listeners) listener.close();
+        if (listeners.length && this.isWorker && !this.isPrimary && process.connected && this.send) {
+            return this.send({ execute: 'worker.listening', state: false });
+        }
+        return Promise.resolve();
     }
 
     closeEdgeListeners() {
@@ -92,13 +99,43 @@ export class CoCreateServer {
     #restoreEdgeListeners() {
         const isCordoned = this.state?.isCordon || this.state?.isCordoned;
         if (!this.isWorker || this.state?.isDraining || isCordoned || this.state?.isShuttingDown) return;
-        this.tcp?.listen().catch(error => {
-            console.error('[@cocreate/tcp] Failed to restore TCP listeners:', error.message);
+        return this.startEdgeListeners().catch(error => {
+            console.error(`[@cocreate/${this.tcp ? 'tcp' : 'cluster'}] Failed to restore edge listeners:`, error.message);
         });
     }
 
     restoreEdgeListeners() {
         return this.#restoreEdgeListeners();
+    }
+
+    async startEdgeListeners() {
+        if (this.tcp) return this.tcp.listen();
+        const ports = this.config.get('ports') || {};
+        const HTTP_PORT = Number(ports.http ?? 80);
+        const HTTPS_PORT = Number(ports.https ?? 443);
+        const BIND_IP = process.env.BIND_IP || '0.0.0.0';
+        const listeners = [[this.http, HTTP_PORT], [this.https, HTTPS_PORT]];
+        await Promise.all(listeners.map(([listener, port]) => {
+            if (!listener) throw new Error('HTTP and HTTPS application servers must be initialized before listeners start.');
+            if (listener.listening) return Promise.resolve();
+            return new Promise((resolve, reject) => {
+                const onError = error => {
+                    listener.off('listening', onListening);
+                    reject(error);
+                };
+                const onListening = () => {
+                    listener.off('error', onError);
+                    resolve();
+                };
+                listener.once('error', onError);
+                listener.once('listening', onListening);
+                listener.listen(port, BIND_IP);
+            });
+        }));
+        if (this.isWorker && !this.isPrimary && process.connected && this.send) {
+            await this.send({ execute: 'worker.listening', state: true });
+        }
+        return { http: this.http, https: this.https };
     }
 
     async init() {
@@ -221,7 +258,10 @@ export class CoCreateServer {
             }
 
             this.oauth = await OAuth.init(this);
-            await http.init(this);
+            this.socket?.attach();
+            if (!this.state?.isCordon && !this.state?.isCordoned && !this.state?.isDraining && !this.state?.isShuttingDown) {
+                await this.startEdgeListeners();
+            }
 
             // Publish worker active running state object to DB upon creation/startup
             await this.state.save('running');

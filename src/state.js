@@ -381,9 +381,9 @@ export async function cordon(value = true, internalCall = false) {
 
     if (server.isWorker) {
         if (isCordon) {
-            server.closeEdgeListeners();
+            await server.closeEdgeListeners();
         } else {
-            server.restoreEdgeListeners();
+            await server.restoreEdgeListeners();
         }
         if (!server.isPrimary && server.send) {
             server.send({ execute: 'worker_state_change', isCordoned: isCordon });
@@ -739,8 +739,9 @@ export function evaluatePrimaryFallback() {
 
     if (allWorkersDown || isCordoned) {
         if (!fallbackHttpServer) {
-            const HTTP_PORT = process.env.HTTP_PORT || 80;
-            const HTTPS_PORT = process.env.HTTPS_PORT || 443;
+            const ports = server.config.get('ports') || {};
+            const HTTP_PORT = Number(ports.http ?? 80);
+            const HTTPS_PORT = Number(ports.https ?? 443);
             const BIND_IP = process.env.BIND_IP || '0.0.0.0';
 
             const handleFallback = (req, res) => {
