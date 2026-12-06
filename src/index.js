@@ -84,15 +84,18 @@ export class CoCreateServer {
 
     #closeEdgeListeners() {
         if (!this.isWorker) return Promise.resolve();
-        const listeners = nativeServers(this.tcp || this.http)
+        this.udp?.cordon?.(true);
+        const tcpListeners = nativeServers(this.tcp);
+        const usingTcp = tcpListeners.length > 0;
+        const listeners = [...(usingTcp ? tcpListeners : nativeServers(this.http)), ...nativeServers(this.quic)]
             .map(([, listener]) => listener)
             .filter(listener => listener.listening);
         if (!listeners.length) return Promise.resolve();
-        for (const listener of listeners) listener.close();
-        if (!this.tcp && this.isWorker && !this.isPrimary && process.connected && this.send) {
-            return this.send({ execute: 'worker.listening', state: false });
+        const closed = Promise.all(listeners.map(listener => Promise.resolve(listener.close())));
+        if (!usingTcp && this.isWorker && !this.isPrimary && process.connected && this.send) {
+            return closed.then(() => this.send({ execute: 'worker.listening', state: false }));
         }
-        return Promise.resolve();
+        return closed;
     }
 
     closeEdgeListeners() {
@@ -102,6 +105,7 @@ export class CoCreateServer {
     #restoreEdgeListeners() {
         const isCordoned = this.state?.isCordon || this.state?.isCordoned;
         if (!this.isWorker || this.state?.isDraining || isCordoned || this.state?.isShuttingDown) return;
+        this.udp?.restore?.();
         return this.startEdgeListeners().catch(error => {
             console.error(`[@cocreate/${this.tcp ? 'tcp' : 'cluster'}] Failed to restore edge listeners:`, error.message);
         });
@@ -112,9 +116,11 @@ export class CoCreateServer {
     }
 
     async startEdgeListeners() {
-        const registry = this.tcp || this.http;
+        const tcpListeners = nativeServers(this.tcp);
+        const usingTcp = tcpListeners.length > 0;
+        const registry = usingTcp ? this.tcp : this.http;
         const BIND_IP = process.env.BIND_IP || '0.0.0.0';
-        const listeners = nativeServers(registry);
+        const listeners = [...(usingTcp ? tcpListeners : nativeServers(registry)), ...nativeServers(this.quic)];
         if (!listeners.length) throw new Error('No HTTP or TCP server instances have been created.');
         await Promise.all(listeners.map(([port, listener]) => {
             if (listener.listening) return Promise.resolve();
@@ -129,10 +135,10 @@ export class CoCreateServer {
                 };
                 listener.once('error', onError);
                 listener.once('listening', onListening);
-                listener.listen(port, BIND_IP);
+                listener.listen(port, listener.options?.address || BIND_IP);
             });
         }));
-        if (!this.tcp && this.isWorker && !this.isPrimary && process.connected && this.send) {
+        if (!usingTcp && this.isWorker && !this.isPrimary && process.connected && this.send) {
             await this.send({ execute: 'worker.listening', state: true });
         }
         return registry;

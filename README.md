@@ -386,6 +386,10 @@ Worker State policies are loaded wherever `server.isWorker` is true, including a
 
 `server.isDNS` and `server.isProxy` are optional feature settings, enabled unless explicitly `false`. DNS initialization respects `server.isDNS`; the independent [`@cocreate/tcp`](https://github.com/CoCreateJS/tcp) module respects `server.isProxy` when deciding whether to forward TCP connections. These settings stay separate from dynamic `server.state.isDNS` and `server.state.isProxy`; use `await server.state.dns(true)` or `await server.state.proxy(true)` to change runtime state across the node. Dynamic state is published separately so DNS omits DNS-only and actively proxying nodes from application answers, while TCP forwarding avoids those peers.
 
+When HTTP/3 is enabled, QUIC listeners in `server.quic` start and stop with
+the TCP edge listeners. The HTTP/3 provider owns its UDP socket; the matching
+CoCreate UDP registry entry is kept unbound.
+
 DNS, proxy, and cordon thresholds are independent State policies. Telemetry only flushes on configured metric checkpoints and emits aggregates; the `flush` settings live in the telemetry configuration.
 
 ---
@@ -693,7 +697,7 @@ Once the final client disconnects:
 - Mutual TLS encrypted cluster communication
 - Dedicated internal mesh network
 - Automatic UUID generation for distributed tracing
-- Ephemeral TLS certificates managed by `@cocreate/certificates`
+- TLS listeners and certificate lifecycle managed through `@cocreate/tls`
 
 ---
 
