@@ -21,7 +21,7 @@ import { SocketMesh, IPC } from './send/index.js';
 import { uuid, getClientInfo, serverQuery } from '@cocreate/utils';
 import getDeployment from './getDeployment.js';
 import Manager from './manager.js';
-import Fetch from './fetch.js';
+import Fetch from '@cocreate/fetch';
 import State, { loadStateConfig } from './state.js';
 import ApiKey from './apikey.js';
 import OAuth from './oauth.js';

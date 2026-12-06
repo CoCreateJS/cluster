@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { init } from '../src/manager.js';
-import Fetch from './fetch.js';
+import Fetch from '@cocreate/fetch';
 
 test('manager sends in platform scope with a trusted managed organization reference', async t => {
     const config = { get: () => ({

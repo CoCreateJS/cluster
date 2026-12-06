@@ -45,6 +45,7 @@
   "main": "./src/index.js",
   "dependencies": {
     "@cocreate/events": "^4.0.0",
+    "@cocreate/fetch": "^1.0.0",
     "@cocreate/coson": "^1.0.0",
     "@cocreate/socket": "^4.0.0",
     "@cocreate/tls": "^2.0.2",

@@ -9,7 +9,7 @@ import Authorize from '../../authorize/src/index.js';
 import { collectTerminatingServers, deleteServer } from '../../autoscaler/src/cleanup.js';
 import { init as initWorkflow } from '../../workflow/src/server.js';
 import HTTP from '../../http/src/index.js';
-import Fetch from './fetch.js';
+import Fetch from '@cocreate/fetch';
 import { init as initManager } from '../src/manager.js';
 
 const managedRole = apiKeySeed.object.find(record => record.name === 'Cluster Manager API Access');
