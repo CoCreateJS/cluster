@@ -10,7 +10,7 @@ const operation = { execute: 'api.cloud.create-instance', data: { value: 1 } };
 const workflow = { execute: 'workflow.scale', scale: { value: 1 } };
 const update = { execute: 'db.object.update', array: 'servers', object: { status: 'running' } };
 
-async function setup(check = () => false) {
+async function setup(check = () => false, authenticate) {
     const calls = [];
     const server = {
         routes: new Map(), responseListeners: new Map(),
@@ -19,6 +19,7 @@ async function setup(check = () => false) {
             calls.push(['authorize', structuredClone(envelope)]);
             return check(envelope);
         } },
+        ...(authenticate && { authenticate }),
         db: {
             getOrganization: async ({ host }) => {
                 assert.equal(host, 'platform.test');
@@ -42,6 +43,59 @@ async function setup(check = () => false) {
     await HTTP.init(server);
     return { server, calls };
 }
+
+test('HTTP session auth mutates payload to the verified identity and uses the independent bearer token', async () => {
+    const authCalls = [];
+    const { server, calls } = await setup(envelope => ({ authorized: envelope }), {
+        async execute(payload, token) {
+            authCalls.push({ payload, token });
+            assert.equal(token, 'session-token');
+            payload.userId = 'verified-user';
+            return payload;
+        }
+    });
+    const result = await invoke(server, { ...operation, userId: 'claimed-user', clientId: 'client', token: 'body-token' }, {
+        headers: { authorization: 'Bearer session-token' }
+    });
+    assert.equal(result.status, 200);
+    assert.equal(authCalls.length, 1);
+    assert.equal(authCalls[0].payload.organizationId, 'platform');
+    assert.equal(authCalls[0].payload.host, 'platform.test');
+    assert.equal(authCalls[0].payload.token, undefined);
+    assert.equal(calls[0][1].userId, 'verified-user');
+    assert.equal(calls[1][1].userId, 'verified-user');
+    assert.equal(calls[0][1].apikey, undefined);
+});
+
+test('HTTP rejected session stays anonymous and preserves API-key authorization', async () => {
+    const { server, calls } = await setup(envelope => ({ authorized: envelope }), {
+        async execute(payload) { delete payload.userId; return payload; }
+    });
+    const result = await invoke(server, { ...operation, userId: 'claimed-user' }, {
+        headers: { authorization: 'Bearer api-key' }
+    });
+    assert.equal(result.status, 200);
+    assert.equal(calls[0][1].userId, undefined);
+    assert.equal(calls[0][1].apikey, 'api-key');
+    assert.equal(calls[1][1].userId, undefined);
+});
+
+test('HTTP expired cookie session is anonymous and does not become an API key', async () => {
+    const { server, calls } = await setup(envelope => ({ authorized: envelope }), {
+        async execute(payload, token) {
+            assert.equal(token, 'expired-token');
+            delete payload.userId;
+            return payload;
+        }
+    });
+    const result = await invoke(server, { ...operation, userId: 'claimed-user' }, {
+        headers: { authorization: '', cookie: 'token=expired-token' }
+    });
+    assert.equal(result.status, 200);
+    assert.equal(calls[0][1].userId, undefined);
+    assert.equal(calls[0][1].apikey, undefined);
+    assert.equal(calls[1][1].userId, undefined);
+});
 
 async function invoke(server, input, { raw, method = 'POST', headers } = {}) {
     const req = Readable.from([raw ?? JSON.stringify(input)]);

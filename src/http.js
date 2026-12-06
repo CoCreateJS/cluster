@@ -154,16 +154,16 @@ async function handleTransport(server, req, res) {
 
         const bearer = req.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
         const token = bearer || getCookieToken(req.headers.cookie);
-        let userId;
-        if (token && server.authenticate) {
+        payload.organizationId = organization.uuid;
+        payload.host = host;
+        payload.clientId ??= req.headers['x-cocreate-client-id'];
+        delete payload.token;
+        if (token && server.authenticate?.execute) {
             try {
-                const session = await server.authenticate.read({
-                    organizationId: organization.uuid, host,
-                    userId: payload.userId, clientId: payload.clientId, token
-                });
-                if (session?.userId) userId = session.userId;
-            } catch { /* Invalid sessions remain anonymous. */ }
-        }
+                await server.authenticate.execute(payload, token);
+            } catch { delete payload.userId; /* Invalid sessions remain anonymous. */ }
+        } else delete payload.userId;
+        const userId = payload.userId;
 
         const apiKeyHeader = req.headers['x-api-key'];
         if (bearer && apiKeyHeader && bearer !== apiKeyHeader && !userId) {
@@ -174,11 +174,7 @@ async function handleTransport(server, req, res) {
             return sendJson(res, 401, { error: 'A valid API key is required.' });
         }
 
-        const authorizationPayload = {
-            ...payload,
-            organizationId: organization.uuid,
-            host
-        };
+        const authorizationPayload = { ...payload };
         delete authorizationPayload.apikey;
         if (apikey) authorizationPayload.apikey = apikey;
         if (userId) authorizationPayload.userId = userId;

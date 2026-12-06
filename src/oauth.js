@@ -262,13 +262,15 @@ export function init(server) {
             let userId;
             if (name === 'decision' && request.body.approved === true) {
                 const sessionToken = cookieToken(req);
-                if (sessionToken && server.authenticate?.read) {
-                    const session = await server.authenticate.read({
+                if (sessionToken && server.authenticate?.execute) {
+                    const authPayload = {
                         organizationId: organization.uuid, host,
-                        userId: request.body.userId, clientId: request.body.clientId,
-                        token: sessionToken
-                    });
-                    if (session?.userId) userId = session.userId;
+                        userId: request.body.userId, clientId: request.body.clientId
+                    };
+                    try {
+                        await server.authenticate.execute(authPayload, sessionToken);
+                        if (authPayload.userId) userId = authPayload.userId;
+                    } catch { /* Invalid sessions remain anonymous. */ }
                 }
             }
             const payload = {
@@ -276,7 +278,7 @@ export function init(server) {
                 oauth: { request },
                 organizationId: organization.uuid,
                 host,
-                ...(userId && { userId, key_id: userId })
+                ...(userId && { userId })
             };
             const result = await server.workflow.execute(payload);
             if (result?.error?.length || result?.success === false) {

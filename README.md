@@ -179,7 +179,8 @@ handler, and trusted custom `server.routes` run before the default dispatch.
 
 Send `Content-Type: application/json` and authenticate with a session Bearer token,
 the `token` cookie, or an API key in `X-API-Key` (an API key may also use Bearer).
-The transport resolves the organization from the host, verifies session tokens,
+The transport resolves the organization from the host and authenticates each HTTP
+request independently through `server.authenticate.execute(payload, token)`,
 overwrites `userId` with the authenticated identity, and removes `userId` when
 the session is absent or invalid. Authorization then evaluates the trusted user,
 API key, and configured default permissions. Caller-supplied organization and host
