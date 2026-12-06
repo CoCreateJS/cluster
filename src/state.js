@@ -141,17 +141,32 @@ async function applyTelemetryState(data = {}) {
     }
 
     const proxyPolicies = configuredPolicies(stateConfig.proxy);
-    if (server.isProxy === false) return;
-    const proxyOn = proxyPolicies.some(rule => {
-        const value = telemetryMetric(data, rule.metric).max;
-        return Number.isFinite(value) && value >= rule.on;
-    });
-    const proxyOff = proxyPolicies.length > 0 && proxyPolicies.every(rule => {
-        const value = telemetryMetric(data, rule.metric).min;
-        return Number.isFinite(value) && value <= rule.off;
-    });
-    if (!server.state.isProxy && proxyOn) await proxy(true);
-    else if (server.state.isProxy && proxyOff) await proxy(false);
+    if (server.isDNS !== false) {
+        const dnsPolicies = configuredPolicies(stateConfig.dns);
+        const dnsOn = dnsPolicies.some(rule => {
+            const value = telemetryMetric(data, rule.metric).max;
+            return Number.isFinite(value) && value >= rule.on;
+        });
+        const dnsOff = dnsPolicies.length > 0 && dnsPolicies.every(rule => {
+            const value = telemetryMetric(data, rule.metric).min;
+            return Number.isFinite(value) && value <= rule.off;
+        });
+        if (!server.state.isDNS && dnsOn) await dns(true);
+        else if (server.state.isDNS && dnsOff) await dns(false);
+    }
+
+    if (server.isProxy !== false) {
+        const proxyOn = proxyPolicies.some(rule => {
+            const value = telemetryMetric(data, rule.metric).max;
+            return Number.isFinite(value) && value >= rule.on;
+        });
+        const proxyOff = proxyPolicies.length > 0 && proxyPolicies.every(rule => {
+            const value = telemetryMetric(data, rule.metric).min;
+            return Number.isFinite(value) && value <= rule.off;
+        });
+        if (!server.state.isProxy && proxyOn) await proxy(true);
+        else if (server.state.isProxy && proxyOff) await proxy(false);
+    }
 }
 
 /**
@@ -364,18 +379,17 @@ export async function cordon(value = true, internalCall = false) {
         server.state.isCordon = isCordon;
     }
 
-    if (!server.isPrimary) {
+    if (server.isWorker) {
         if (isCordon) {
             server.closeEdgeListeners();
         } else {
             server.restoreEdgeListeners();
         }
-        if (server.send) {
+        if (!server.isPrimary && server.send) {
             server.send({ execute: 'worker_state_change', isCordoned: isCordon });
         }
-    } else {
-        evaluatePrimaryFallback();
     }
+    if (server.isPrimary) evaluatePrimaryFallback();
 
     if (server.isPrimary && !internalCall) {
         await save();
@@ -420,7 +434,7 @@ export async function shed(arg, internalCall = false) {
 
     if (isShedding) {
         await cordon(true, true);
-        if (!server.isPrimary && organizations.length > 0 && server.socket) {
+        if (server.isWorker && organizations.length > 0 && server.socket) {
             console.log(`[@cocreate/cluster] Selective eviction of org IDs:`, organizations);
             server.socket.destroyOrganizations(organizations);
         }
@@ -428,7 +442,7 @@ export async function shed(arg, internalCall = false) {
         await cordon(false, true);
     }
 
-    if (!server.isPrimary && server.send) {
+    if (server.isWorker && !server.isPrimary && server.send) {
         server.send({ execute: 'worker_state_change', isShedding: server?.state?.isShedding });
     }
 
@@ -463,7 +477,7 @@ export async function drain(value = true, internalCall = false) {
 
     if (isDraining) {
         await cordon(true, true);
-        if (!server.isPrimary && server.socket) {
+        if (server.isWorker && server.socket) {
             console.log(`[@cocreate/cluster] Worker drain triggered. Purging websocket connections.`);
             server.socket.destroyAll();
         }
@@ -471,7 +485,7 @@ export async function drain(value = true, internalCall = false) {
         await cordon(false, true);
     }
 
-    if (!server.isPrimary && server.send) {
+    if (server.isWorker && !server.isPrimary && server.send) {
         server.send({ execute: 'worker_state_change', isDraining: server?.state?.isDraining });
     }
 
@@ -504,6 +518,7 @@ export async function dns(value = true, internalCall = false) {
     const isDNS = typeof value === 'boolean'
         ? value
         : Boolean(value && value.value !== undefined ? value.value : true);
+    if (isDNS && server?.isDNS === false) return;
     if (!server?.state || server.state.isDNS === isDNS) return;
     server.state.isDNS = isDNS;
     if (!internalCall && server.send) {
@@ -706,6 +721,17 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
  */
 export function evaluatePrimaryFallback() {
     if (!server?.isPrimary) return;
+    if (server.isWorker) {
+        if (fallbackHttpServer) {
+            fallbackHttpServer.close();
+            fallbackHttpServer = null;
+            if (fallbackHttpsServer) {
+                fallbackHttpsServer.close();
+                fallbackHttpsServer = null;
+            }
+        }
+        return;
+    }
 
     const workersList = server.workers ? Array.from(server.workers.values()) : [];
     const allWorkersDown = workersList.length === 0 || workersList.every(w => w.isListening === false);
@@ -788,7 +814,7 @@ export async function init(serverInstance) {
     server.on('drain', payload => drain(payload));
     server.on('proxy', payload => proxy(payload, true));
     server.on('dns', payload => dns(payload, true));
-    if (!server.isPrimary) {
+    if (server.isWorker) {
         server.on('telemetry', payload => {
             applyTelemetryState(payload?.data || payload).catch(error => {
                 console.error('[@cocreate/cluster] Failed to apply telemetry state policy:', error.message);

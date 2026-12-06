@@ -21,6 +21,7 @@ async function setup(t) {
         config: { get() {}, async query() {} },
         id: 'server-1', isPrimary: true, isWorker: true, organizationId: 'platform', host: 'platform.test',
         on() {}, workers: new Map(),
+        closeEdgeListeners: () => order.push('cordon'), restoreEdgeListeners() {},
         db: { execute: async request => { if (request.execute === 'db.object.read') return { object: [] }; order.push('persist'); return { object: [request.object] }; } },
         send: () => order.push('shutdown-workers')
     };

@@ -16,7 +16,7 @@ async function setup(t) {
     const stateModule = await import(`../src/state.js?worker-test=${++moduleId}`);
     const server = {
         config: { get() {}, async query() {} },
-        id: 'worker-node', isPrimary: false, workerId: 1, organizationId: 'platform',
+        id: 'worker-node', isPrimary: false, isWorker: true, workerId: 1, organizationId: 'platform',
         on: (name, listener) => events.set(name, listener),
         closeEdgeListeners: () => order.push('cordon'),
         socket: { destroyAll: () => order.push('drain') },

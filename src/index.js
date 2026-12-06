@@ -23,7 +23,6 @@ import getDeployment from './getDeployment.js';
 import Manager from './manager.js';
 import Fetch from './fetch.js';
 import http from './http.js';
-import TCP from './tcp.js';
 import State, { loadStateConfig } from './state.js';
 import ApiKey from './apikey.js';
 import OAuth from './oauth.js';
@@ -62,7 +61,7 @@ export class CoCreateServer {
 
         // Directly bind cluster instance properties to parent server instance
         this.isPrimary = this.workers.isPrimary;
-        this.isWorker = !this.isPrimary;
+        this.isWorker = this.workers.isWorker;
 
         this.send = IPC.init(this, this.workers.pendingPromises);
     }
@@ -82,7 +81,7 @@ export class CoCreateServer {
 
 
     #closeEdgeListeners() {
-        if (this.isPrimary) return;
+        if (!this.isWorker) return;
         this.tcp?.close();
     }
 
@@ -92,9 +91,9 @@ export class CoCreateServer {
 
     #restoreEdgeListeners() {
         const isCordoned = this.state?.isCordon || this.state?.isCordoned;
-        if (this.isPrimary || this.state?.isDraining || isCordoned || this.state?.isShuttingDown) return;
+        if (!this.isWorker || this.state?.isDraining || isCordoned || this.state?.isShuttingDown) return;
         this.tcp?.listen().catch(error => {
-            console.error('[@cocreate/cluster] Failed to restore TCP listeners:', error.message);
+            console.error('[@cocreate/tcp] Failed to restore TCP listeners:', error.message);
         });
     }
 
@@ -223,7 +222,6 @@ export class CoCreateServer {
 
             this.oauth = await OAuth.init(this);
             await http.init(this);
-            if (!this.isPrimary) await TCP.init(this);
 
             // Publish worker active running state object to DB upon creation/startup
             await this.state.save('running');

@@ -38,7 +38,7 @@ For a complete guide, deployment examples, and API reference, visit the **CoCrea
 
 ### Clustered IPC Architecture
 
-The server operates a single **Primary** process that forks and manages worker processes across CPU cores.
+The server operates a **Primary** process that manages the cluster and forks worker processes across CPU cores. With zero configured workers, the primary also performs worker responsibilities in the same process.
 
 The Primary process is responsible for:
 
@@ -224,7 +224,7 @@ CoCreate API key. The runtime obtains that key after storage is available.
 
 ### Authoritative DNS
 
-Authoritative DNS is provided by the standalone [`@cocreate/dns`](https://github.com/CoCreateJS/dns) module. `@cocreate/server` initializes its API in every process and starts its UDP and TCP listeners in worker processes. Node's shared listeners distribute DNS queries across the workers; in single-process mode, the primary also runs as the worker. Cluster does not implement DNS packet handling. Its deployment metadata may still carry DNS provider selections as described below.
+Authoritative DNS is provided by the standalone [`@cocreate/dns`](https://github.com/CoCreateJS/dns) module. `@cocreate/server` initializes its API in every process and initializes DNS wherever `server.isWorker` is true. Node's shared listeners distribute DNS queries across worker processes; with zero workers, the primary also has the worker role and owns the DNS listeners. Cluster does not implement DNS packet handling. Its deployment metadata may still carry DNS provider selections as described below.
 
 ### Workflow-owned server DNS
 
@@ -243,6 +243,7 @@ Every server instance extends Node.js `EventEmitter`.
 | --- | --- |
 | `id` | Unique server identifier |
 | `isPrimary` | Indicates Primary process |
+| `isWorker` | Indicates this process runs worker responsibilities; true alongside `isPrimary` when worker count is zero |
 | `workerId` | Worker identifier |
 | `workers.size` | Live tracked child-process count |
 | `workers` | ID-keyed `Workers` Map with local lifecycle methods |
@@ -367,19 +368,23 @@ server.emit("cordon", {
 await server.state.cordon(false);
 ```
 
-Worker-local State policies are loaded from the `state` system configuration and matching `configs` records with `type: "state"`. State listens to locally emitted telemetry aggregates and uses each metric's `max` to enter a threshold and `min` to clear it at `off`:
+Worker State policies are loaded wherever `server.isWorker` is true, including a standalone primary, from the `state` system configuration and matching `configs` records with `type: "state"`. State listens to local telemetry aggregates and uses each metric's `max` to enter a threshold and `min` to clear it at `off`:
 
 ```js
 {
     enabled: true,
+    dns: {
+        cpu: { on: 70, off: 50 },
+        memory: { on: 75, off: 55 }
+    },
     proxy: { memory: { on: 75, off: 60 } },
     cordon: { memory: { on: 90, off: 85 } }
 }
 ```
 
-`server.isDNS` and `server.isProxy` are optional feature settings, enabled unless explicitly `false`. DNS initialization respects `server.isDNS`; TCP proxy capability and its telemetry policy respect `server.isProxy`. These properties stay separate from dynamic `server.state.isDNS` and `server.state.isProxy`; use `await server.state.dns(true)` or `await server.state.proxy(true)` to change runtime state across the node. Dynamic state is published separately so DNS omits DNS-only and actively proxying nodes from application answers, while TCP forwarding avoids those peers.
+`server.isDNS` and `server.isProxy` are optional feature settings, enabled unless explicitly `false`. DNS initialization respects `server.isDNS`; the independent [`@cocreate/tcp`](https://github.com/CoCreateJS/tcp) module respects `server.isProxy` when deciding whether to forward TCP connections. These settings stay separate from dynamic `server.state.isDNS` and `server.state.isProxy`; use `await server.state.dns(true)` or `await server.state.proxy(true)` to change runtime state across the node. Dynamic state is published separately so DNS omits DNS-only and actively proxying nodes from application answers, while TCP forwarding avoids those peers.
 
-Proxy and cordon thresholds are State policy. Telemetry only flushes on the configured metric checkpoints and emits the aggregate; the `flush` settings live in the telemetry configuration.
+DNS, proxy, and cordon thresholds are independent State policies. Telemetry only flushes on configured metric checkpoints and emits aggregates; the `flush` settings live in the telemetry configuration.
 
 ---
 

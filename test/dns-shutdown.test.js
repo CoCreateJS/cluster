@@ -20,6 +20,7 @@ test('single-process shutdown closes DNS through its own shutdown handler', asyn
     const server = Object.assign(env.server, {
         dns: env.dns, id: 'dns-test', isPrimary: true, isWorker: true,
         organizationId: 'dns-fixture', workers: new Map(),
+        closeEdgeListeners() {}, restoreEdgeListeners() {},
         config: { get: () => ({}), query: async () => ({}) },
         db: { execute: async () => ({ success: true, object: [] }) }
     });
