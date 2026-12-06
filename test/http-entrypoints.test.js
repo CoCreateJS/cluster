@@ -44,6 +44,24 @@ async function setup(check = () => false, authenticate) {
     return { server, calls };
 }
 
+test('HTTP initialization activates the TCP listeners after application servers are ready', async () => {
+    let listenCalls = 0;
+    const server = {
+        routes: new Map(), responseListeners: new Map(),
+        tls: { createHttpsOptions: () => ({}) },
+        socket: { attach() {} },
+        tcp: { async listen() {
+            listenCalls++;
+            assert.ok(server.http);
+            assert.ok(server.https);
+        } }
+    };
+
+    await HTTP.init(server);
+
+    assert.equal(listenCalls, 1);
+});
+
 test('HTTP session auth mutates payload to the verified identity and uses the independent bearer token', async () => {
     const authCalls = [];
     const { server, calls } = await setup(envelope => ({ authorized: envelope }), {

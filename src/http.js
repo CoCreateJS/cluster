@@ -31,6 +31,12 @@ async function init(server) {
     });
 
     server.socket?.attach();
+
+    // TCP is initialized by CoCreateServer in the worker bootstrap. Its public
+    // listeners wait until these local HTTP application servers are available.
+    if (server.tcp && !server.state?.isCordon && !server.state?.isDraining && !server.state?.isShuttingDown) {
+        await server.tcp.listen();
+    }
 }
 
 /**
