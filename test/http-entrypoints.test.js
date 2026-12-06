@@ -13,7 +13,7 @@ const update = { execute: 'db.object.update', array: 'servers', object: { status
 async function setup(check = () => false, authenticate) {
     const calls = [];
     const server = {
-        routes: new Map(), responseListeners: new Map(),
+        responseListeners: new Map(),
         config: { get: key => key === 'ports' ? {} : null },
         tls: { createHttpsOptions: () => ({}) },
         authorize: { ...Authorize, check: async envelope => {
@@ -33,6 +33,7 @@ async function setup(check = () => false, authenticate) {
         },
         api: { send: async envelope => { calls.push(['api', envelope]); return { ...envelope, success: true }; } },
         workflow: { execute: async envelope => { calls.push(['workflow', envelope]); return { ...envelope, success: true }; } },
+        files: { async send(_req, res, context) { res.writeHead(200); res.end(JSON.stringify(context)); } },
         emit: () => false,
         async send(envelope) {
             const listener = this.responseListeners.get(envelope.uuid);
@@ -41,44 +42,44 @@ async function setup(check = () => false, authenticate) {
             return envelope;
         }
     };
-    Object.assign(server, await HTTP.init(server));
+    server.http = await HTTP.init(server);
     return { server, calls };
 }
 
 test('HTTP initialization returns application servers without attaching sockets or starting listeners', async () => {
     let listenCalls = 0;
     const server = {
-        routes: new Map(), responseListeners: new Map(),
-        config: { get: key => key === 'ports' ? {} : null },
+        responseListeners: new Map(),
+        config: { get: key => key === 'ports' ? {} : undefined },
         tls: { createHttpsOptions: () => ({}) },
         socket: { attach() {} },
-        tcp: { async listen() {
-            listenCalls++;
-            assert.ok(server.http);
-            assert.ok(server.https);
-        } }
+        tcp: { async listen() { listenCalls++; } }
     };
 
     const listeners = await HTTP.init(server);
 
-    assert.ok(listeners.http);
-    assert.ok(listeners.https);
+    assert.equal(typeof listeners.createServer, 'function');
+    assert.ok(listeners[80]);
+    assert.ok(listeners[443]);
+    assert.equal(listeners[443].secure, true);
+    const additional = listeners.createServer(8081, false);
+    assert.equal(listeners[8081], additional);
+    assert.equal(additional.listening, false);
     assert.equal(server.http, undefined);
-    assert.equal(server.https, undefined);
     assert.equal(listenCalls, 0);
 });
 
 test('HTTP redirect uses the HTTPS port from server configuration', async () => {
     const server = {
-        routes: new Map(), responseListeners: new Map(),
-        config: { get: key => key === 'ports' ? { https: 8443 } : null },
+        responseListeners: new Map(),
+        config: { get: key => key === 'ports' ? { http: 8080, https: 8443 } : undefined },
         tls: { createHttpsOptions: () => ({}) }
     };
-    const { http } = await HTTP.init(server);
+    const http = await HTTP.init(server);
     let status;
     let headers;
 
-    http.emit('request', { url: '/path', headers: { host: 'tenant.example' } }, {
+    http[8080].emit('request', { url: '/path', headers: { host: 'tenant.example' } }, {
         writeHead(code, responseHeaders) { status = code; headers = responseHeaders; },
         end() {}
     });
@@ -140,12 +141,36 @@ test('HTTP expired cookie session is anonymous and does not become an API key', 
     assert.equal(calls[1][1].userId, undefined);
 });
 
-async function invoke(server, input, { raw, method = 'POST', headers } = {}) {
+test('root GET and named paths of any method delegate to File with request context', async () => {
+    const { server } = await setup();
+    for (const [pathname, method] of [['/', 'GET'], ['/health', 'POST']]) {
+        const result = await invoke(server, {}, { pathname, method });
+        assert.equal(result.status, 200);
+        assert.equal(result.body.pathname, pathname);
+        assert.equal(result.body.method, method);
+        assert.ok(result.body.headers);
+    }
+    const webhookLike = await invoke(server, {}, { pathname: '/webhooks/provider', method: 'POST', raw: 'signature-body' });
+    assert.equal(Buffer.from(webhookLike.body.rawBody.data).toString(), 'signature-body');
+});
+
+test('authorized operations without a module handler use event dispatch', async () => {
+    const { server } = await setup(envelope => ({ authorized: envelope }));
+    server.emit = (event, payload) => {
+        void server.send({ ...payload, execute: event, success: true, data: { handled: true } });
+        return true;
+    };
+    const result = await invoke(server, { execute: 'custom.operation' });
+    assert.equal(result.status, 200);
+    assert.equal(result.body.data.handled, true);
+});
+
+async function invoke(server, input, { raw, method = 'POST', pathname = '/', headers } = {}) {
     const req = Readable.from([raw ?? JSON.stringify(input)]);
-    Object.assign(req, { method, url: '/', headers: { host: 'platform.test', authorization: 'Bearer transport-key', ...headers } });
+    Object.assign(req, { method, url: pathname, headers: { host: 'platform.test', authorization: 'Bearer transport-key', ...headers } });
     return new Promise(resolve => {
         let status;
-        server.https.emit('request', req, {
+        server.http[443].emit('request', req, {
             once() {},
             writeHead(code) { status = code; },
             end(body) { resolve({ status, body: JSON.parse(body) }); }
@@ -209,7 +234,6 @@ test('HTTP authorization cannot change dispatch targets', async () => {
 test('the central POST transport validates input before authorization', async () => {
     const { server, calls } = await setup();
     for (const [input, options, status] of [
-        [operation, { method: 'PUT' }, 405],
         [operation, { raw: '{' }, 400],
         [{ method: 'db.object.read' }, {}, 400],
         [operation, { raw: 'x'.repeat(1024 * 1024 + 1) }, 413],

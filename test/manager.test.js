@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import Http from 'node:http';
 import { init } from '../src/manager.js';
-import Fetch from '../src/fetch.js';
+import Fetch from './fetch.js';
 
 let moduleId = 0;
 async function setupState(t, { primary = true, failedMirror = false } = {}) {

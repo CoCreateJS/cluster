@@ -25,6 +25,12 @@ import Fetch from './fetch.js';
 import State, { loadStateConfig } from './state.js';
 import ApiKey from './apikey.js';
 import OAuth from './oauth.js';
+
+function nativeServers(registry) {
+    return Object.entries(registry || {})
+        .filter(([key, value]) => /^\d+$/.test(key) && value && typeof value.listen === 'function')
+        .map(([key, listener]) => [Number(key), listener]);
+}
 import Repository from './repository/index.js';
 import Workers from './workers.js';
 
@@ -50,9 +56,6 @@ export class CoCreateServer {
             this.isProxy = optionalBoolean(process.env.SERVER_IS_PROXY);
         this.fetch = Fetch;
         this.responseListeners = new Map();
-
-        // Dynamic route registry (Map key: route path, value: request handler callback)
-        this.routes = new Map();
 
         // The local worker collection also owns its process lifecycle.
         this.workers = new Workers(this);
@@ -81,12 +84,12 @@ export class CoCreateServer {
 
     #closeEdgeListeners() {
         if (!this.isWorker) return Promise.resolve();
-        if (this.tcp) {
-            return this.tcp.close();
-        }
-        const listeners = [this.http, this.https].filter(listener => listener?.listening);
+        const listeners = nativeServers(this.tcp || this.http)
+            .map(([, listener]) => listener)
+            .filter(listener => listener.listening);
+        if (!listeners.length) return Promise.resolve();
         for (const listener of listeners) listener.close();
-        if (listeners.length && this.isWorker && !this.isPrimary && process.connected && this.send) {
+        if (!this.tcp && this.isWorker && !this.isPrimary && process.connected && this.send) {
             return this.send({ execute: 'worker.listening', state: false });
         }
         return Promise.resolve();
@@ -109,14 +112,11 @@ export class CoCreateServer {
     }
 
     async startEdgeListeners() {
-        if (this.tcp) return this.tcp.listen();
-        const ports = this.config.get('ports') || {};
-        const HTTP_PORT = Number(ports.http ?? 80);
-        const HTTPS_PORT = Number(ports.https ?? 443);
+        const registry = this.tcp || this.http;
         const BIND_IP = process.env.BIND_IP || '0.0.0.0';
-        const listeners = [[this.http, HTTP_PORT], [this.https, HTTPS_PORT]];
-        await Promise.all(listeners.map(([listener, port]) => {
-            if (!listener) throw new Error('HTTP and HTTPS application servers must be initialized before listeners start.');
+        const listeners = nativeServers(registry);
+        if (!listeners.length) throw new Error('No HTTP or TCP server instances have been created.');
+        await Promise.all(listeners.map(([port, listener]) => {
             if (listener.listening) return Promise.resolve();
             return new Promise((resolve, reject) => {
                 const onError = error => {
@@ -132,10 +132,10 @@ export class CoCreateServer {
                 listener.listen(port, BIND_IP);
             });
         }));
-        if (this.isWorker && !this.isPrimary && process.connected && this.send) {
+        if (!this.tcp && this.isWorker && !this.isPrimary && process.connected && this.send) {
             await this.send({ execute: 'worker.listening', state: true });
         }
-        return { http: this.http, https: this.https };
+        return registry;
     }
 
     async init() {

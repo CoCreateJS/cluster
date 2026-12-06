@@ -131,7 +131,7 @@ function sendWorkflowResponse(res, result) {
 }
 
 /**
- * Registers CoCreate's fixed OAuth protocol routes on the server instance.
+ * Initializes CoCreate's fixed OAuth protocol handler.
  * Protocol callbacks normalize HTTP into named workflow envelopes. Workflows
  * set `payload.httpResponse` for the adapter to write to the client.
  * @param {object} server - Initialized CoCreate server context.
@@ -140,19 +140,10 @@ function sendWorkflowResponse(res, result) {
  * @environment server
  */
 export function init(server) {
-    if (!server?.routes || typeof server.routes.set !== 'function') {
-        throw new TypeError('CoCreate OAuth requires the server route registry.');
-    }
+    if (!server) throw new TypeError('CoCreate OAuth requires a server context.');
     if (!server.workflow || typeof server.workflow.execute !== 'function') {
         throw new TypeError('CoCreate OAuth requires the server workflow service.');
     }
-
-    const routes = new Map();
-    const route = (path, handler) => {
-        // OAuth owns these fixed protocol paths.
-        routes.set(path, handler);
-        server.routes.set(path, handler);
-    };
 
     const metadata = async (req, res) => {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -295,14 +286,7 @@ export function init(server) {
 
     const unknownEndpoint = async (_req, res) => sendJson(res, 404, { error: 'not_found' });
 
-    route(WELL_KNOWN_AUTHORIZATION_SERVER, metadata);
-    route(WELL_KNOWN_PROTECTED_RESOURCE, protectedResourceMetadata);
-    route(`${WELL_KNOWN_PROTECTED_RESOURCE}*`, protectedResourceMetadata);
-    for (const [path, name] of workflowRoutes) route(path, workflowHandler(name));
-    route('/oauth/*', unknownEndpoint);
-
-    server.oauth = {
-        routes: [...routes.keys()],
+    const oauth = {
         authenticate,
         isReservedPath(path) {
             return path === WELL_KNOWN_AUTHORIZATION_SERVER ||
@@ -310,23 +294,24 @@ export function init(server) {
                 path.startsWith(`${WELL_KNOWN_PROTECTED_RESOURCE}/`) ||
                 path.startsWith('/oauth/');
         },
-        handlerFor(path) {
-            const exact = routes.get(path);
-            if (exact) return exact;
-            for (const [routePath, handler] of routes) {
-                if (routePath.endsWith('*') && path.startsWith(routePath.slice(0, -1))) return handler;
+        handleRequest(req, res) {
+            const pathname = (req.url || '/').split('?')[0];
+            if (pathname === WELL_KNOWN_AUTHORIZATION_SERVER) return metadata(req, res);
+            if (pathname === WELL_KNOWN_PROTECTED_RESOURCE ||
+                pathname.startsWith(`${WELL_KNOWN_PROTECTED_RESOURCE}/`)) {
+                return protectedResourceMetadata(req, res);
             }
-            return null;
+            const workflow = workflowRoutes.get(pathname);
+            if (workflow) return workflowHandler(workflow)(req, res);
+            return unknownEndpoint(req, res);
         },
         close() {
-            for (const [path, handler] of routes) {
-                if (server.routes.get(path) === handler) server.routes.delete(path);
-            }
-            if (server.oauth === this) delete server.oauth;
+            if (server.oauth === oauth) delete server.oauth;
         }
     };
 
-    return server.oauth;
+    server.oauth = oauth;
+    return oauth;
 }
 
 export default { init };

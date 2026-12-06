@@ -9,7 +9,7 @@ import Authorize from '../../authorize/src/index.js';
 import { collectTerminatingServers, deleteServer } from '../../autoscaler/src/cleanup.js';
 import { init as initWorkflow } from '../../workflow/src/server.js';
 import HTTP from '../../http/src/index.js';
-import Fetch from '../src/fetch.js';
+import Fetch from './fetch.js';
 import { init as initManager } from '../src/manager.js';
 
 const managedRole = apiKeySeed.object.find(record => record.name === 'Cluster Manager API Access');
@@ -31,7 +31,9 @@ async function setup(t, { failProvisioning = false } = {}) {
             : { '$payload.data': { id: 'instance', privateIpAddress: '192.0.2.1' } }
     };
     const parent = {
-        routes: new Map(), responseListeners: new Map(), tls: { createHttpsOptions: () => ({}) },
+        responseListeners: new Map(),
+        config: { get: key => key === 'ports' ? { http: 80, https: 443 } : undefined },
+        tls: { createHttpsOptions: () => ({}) },
         db: {
             async getOrganization({ host }) {
                 assert.equal(host, 'platform.test');
@@ -71,9 +73,9 @@ async function setup(t, { failProvisioning = false } = {}) {
     };
     parent.authorize = Authorize.init(parent);
     parent.workflow = await initWorkflow(parent);
-    Object.assign(parent, await HTTP.init(parent));
+    parent.http = await HTTP.init(parent);
     // Use loopback HTTP for the network hop and the production HTTPS dispatch handler.
-    const listener = createServer(parent.https.listeners('request')[0]);
+    const listener = createServer(parent.http[443].listeners('request')[0]);
     listener.listen(0, '127.0.0.1');
     await once(listener, 'listening');
     t.after(() => new Promise(resolve => listener.close(resolve)));

@@ -22,8 +22,14 @@ import { exec } from 'node:child_process';
 import { dotNotationToObject, serverQuery } from '@cocreate/utils';
 
 let server = null;
-let fallbackHttpServer = null;
-let fallbackHttpsServer = null;
+let fallbackServers = new Map();
+
+function closeFallbackServers() {
+    for (const listener of fallbackServers.values()) {
+        if (listener.listening) listener.close();
+    }
+    fallbackServers.clear();
+}
 
 let stateConfig = {
     shutdownTimeoutMs: 15000,
@@ -722,14 +728,7 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
 export function evaluatePrimaryFallback() {
     if (!server?.isPrimary) return;
     if (server.isWorker) {
-        if (fallbackHttpServer) {
-            fallbackHttpServer.close();
-            fallbackHttpServer = null;
-            if (fallbackHttpsServer) {
-                fallbackHttpsServer.close();
-                fallbackHttpsServer = null;
-            }
-        }
+        closeFallbackServers();
         return;
     }
 
@@ -738,10 +737,8 @@ export function evaluatePrimaryFallback() {
     const isCordoned = Boolean(server.state?.isCordon || server.state?.isCordoned);
 
     if (allWorkersDown || isCordoned) {
-        if (!fallbackHttpServer) {
+        if (!fallbackServers.size) {
             const ports = server.config.get('ports') || {};
-            const HTTP_PORT = Number(ports.http ?? 80);
-            const HTTPS_PORT = Number(ports.https ?? 443);
             const BIND_IP = process.env.BIND_IP || '0.0.0.0';
 
             const handleFallback = (req, res) => {
@@ -752,25 +749,24 @@ export function evaluatePrimaryFallback() {
                 res.end("Service Unavailable: All workers cordoned or inactive");
             };
             
-            fallbackHttpServer = Http.createServer(handleFallback);
-            fallbackHttpServer.listen(HTTP_PORT, BIND_IP);
-
-            if (server.tls && typeof server.tls.createHttpsOptions === 'function') {
-                const httpsOptions = server.tls.createHttpsOptions(server);
-                fallbackHttpsServer = Https.createServer(httpsOptions, handleFallback);
-                fallbackHttpsServer.listen(HTTPS_PORT, BIND_IP);
+            const configured = new Map([
+                [Number(ports.http ?? 80), false],
+                [Number(ports.https ?? 443), true]
+            ]);
+            for (const [port, secure] of configured) {
+                if (secure && (!server.tls || typeof server.tls.createHttpsOptions !== 'function')) continue;
+                const listener = secure
+                    ? Https.createServer(server.tls.createHttpsOptions(server), handleFallback)
+                    : Http.createServer(handleFallback);
+                fallbackServers.set(port, listener);
+                listener.listen(port, BIND_IP);
             }
             
             console.log(`[@cocreate/cluster] [PRIMARY] All workers cordoned/down. Primary fallback active (500 mode).`);
         }
     } else {
-        if (fallbackHttpServer) {
-            fallbackHttpServer.close();
-            fallbackHttpServer = null;
-            if (fallbackHttpsServer) {
-                fallbackHttpsServer.close();
-                fallbackHttpsServer = null;
-            }
+        if (fallbackServers.size) {
+            closeFallbackServers();
             console.log(`[@cocreate/cluster] [PRIMARY] Workers active. Deactivating Primary fallback.`);
         }
     }

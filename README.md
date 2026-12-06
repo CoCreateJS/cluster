@@ -173,9 +173,11 @@ are scoped from the request host, authorized once, and dispatched by payload: AP
 requests call `server.api.send`, `db.*` requests call `server.db.execute`, workflow
 requests call `server.workflow.execute`, and other execute operations emit their full name
 through `server.emit`. The request UUID correlates `server.send` responses with the
-open HTTP response. Bodies are limited to 1 MiB; GET and HEAD go to File Server,
-while PUT, PATCH, and DELETE return 405. `/webhooks/*` retains its dedicated API
-handler, and trusted custom `server.routes` run before the default dispatch.
+open HTTP response. Direct API bodies are limited to 1 MiB; root GET/HEAD and
+every named pathname are delegated to File Server for database-backed file
+resolution. Only `POST /` is reserved for direct CoCreate API execution. OAuth,
+MCP, and webhook protocol endpoints are handled by their owning modules through
+the File Server delegation boundary.
 
 Send `Content-Type: application/json` and authenticate with a session Bearer token,
 the `token` cookie, or an API key in `X-API-Key` (an API key may also use Bearer).
