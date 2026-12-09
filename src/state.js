@@ -731,6 +731,10 @@ export function evaluatePrimaryFallback() {
         closeFallbackServers();
         return;
     }
+    if (server.state?.isShuttingDown) {
+        closeFallbackServers();
+        return;
+    }
 
     const workersList = server.workers ? Array.from(server.workers.values()) : [];
     const allWorkersDown = workersList.length === 0 || workersList.every(w => w.isListening === false);

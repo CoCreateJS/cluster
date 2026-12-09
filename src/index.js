@@ -17,6 +17,8 @@
  ********************************************************************************/
 
 import { on as sharedOn, once as sharedOnce, off as sharedOff, emit as sharedEmit } from '@cocreate/events/core';
+import dgram from 'node:dgram';
+import os from 'node:os';
 import { SocketMesh, IPC } from './send/index.js';
 import { uuid, getClientInfo, serverQuery } from '@cocreate/utils';
 import getDeployment from './getDeployment.js';
@@ -38,6 +40,36 @@ const optionalBoolean = value => value === undefined
     ? undefined
     : value === true || value === 'true';
 
+function getRouteAddress(type, host) {
+    return new Promise(resolve => {
+        const socket = dgram.createSocket(type);
+        const finish = address => {
+            socket.off('error', onError);
+            try { socket.close(); } catch {}
+            resolve(address);
+        };
+        const onError = () => finish(null);
+        socket.once('error', onError);
+        try {
+            socket.connect(53, host, () => {
+                const { address } = socket.address();
+                finish(address === '::' || address === '0.0.0.0' ? null : address);
+            });
+        }
+        catch { finish(null); }
+    });
+}
+
+function getUnambiguousLocalIP() {
+    const addresses = Object.values(os.networkInterfaces()).flat()
+        .filter(info => !info.internal &&
+            (info.family === 'IPv4' || info.family === 4 ||
+                (info.family === 'IPv6' || info.family === 6) &&
+                !info.address.toLowerCase().startsWith('fe80:')))
+        .map(info => info.address);
+    return new Set(addresses).size === 1 ? addresses[0] : null;
+}
+
 export { Workers as ClusterManager } from './workers.js';
 
 /**
@@ -49,6 +81,7 @@ export { Workers as ClusterManager } from './workers.js';
 export class CoCreateServer {
     constructor() {
         this.id = process.env.serverId || null;
+        this.bindIp = process.env.SERVER_BIND_IP || null;
         this.isInitialized = false;
         if (process.env.SERVER_IS_DNS !== undefined)
             this.isDNS = optionalBoolean(process.env.SERVER_IS_DNS);
@@ -68,6 +101,14 @@ export class CoCreateServer {
         this.send = IPC.init(this, this.workers.pendingPromises);
     }
 
+    async resolveBindIP() {
+        if (this.bindIp) return this.bindIp;
+        this.bindIp = await getRouteAddress('udp4', '1.1.1.1') ||
+            await getRouteAddress('udp6', '2606:4700:4700::1111') ||
+            getUnambiguousLocalIP();
+        return this.bindIp;
+    }
+
     /** Public event API delegates to the runtime shared event system. * @private
  * @environment server
  */
@@ -82,9 +123,10 @@ export class CoCreateServer {
     }
 
 
-    #closeEdgeListeners() {
+    async #closeEdgeListeners() {
         if (!this.isWorker) return Promise.resolve();
         this.udp?.cordon?.(true);
+        await this.dns?.stop?.();
         const tcpListeners = nativeServers(this.tcp);
         const usingTcp = tcpListeners.length > 0;
         const listeners = [...(usingTcp ? tcpListeners : nativeServers(this.http)), ...nativeServers(this.quic)]
@@ -120,8 +162,10 @@ export class CoCreateServer {
         const usingTcp = tcpListeners.length > 0;
         const registry = usingTcp ? this.tcp : this.http;
         const BIND_IP = process.env.BIND_IP || '0.0.0.0';
-        const listeners = [...(usingTcp ? tcpListeners : nativeServers(registry)), ...nativeServers(this.quic)];
-        if (!listeners.length) throw new Error('No HTTP or TCP server instances have been created.');
+        const listeners = [...(usingTcp ? tcpListeners : nativeServers(registry)), ...nativeServers(this.quic)]
+            .filter(([, listener]) => !listener.managedByDns);
+        if (!listeners.length && !this.dns) throw new Error('No HTTP or TCP server instances have been created.');
+        await this.dns?.start?.();
         await Promise.all(listeners.map(([port, listener]) => {
             if (listener.listening) return Promise.resolve();
             return new Promise((resolve, reject) => {
@@ -212,6 +256,7 @@ export class CoCreateServer {
             console.log(`[@cocreate/cluster] [PRIMARY] Orchestrator running with PID: ${process.pid} (Server ID: ${this.id})`);
             const location = await getClientInfo();
             this.ip = location.ip;
+            await this.resolveBindIP();
             this.deployment = await getDeployment(this.id, {
                 ...persistedServer?.deployment,
                 ...this.deployment,

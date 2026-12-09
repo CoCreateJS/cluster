@@ -238,6 +238,7 @@ export class Workers extends Map {
             WORKER_ID: String(workerId),
             serverId: String(this.server.id || ''),
             SERVER_IP: String(this.server.ip || '127.0.0.1'),
+            SERVER_BIND_IP: String(this.server.bindIp || ''),
             ...(this.server.isDNS !== undefined && { SERVER_IS_DNS: String(this.server.isDNS) }),
             ...(this.server.isProxy !== undefined && { SERVER_IS_PROXY: String(this.server.isProxy) }),
             SERVER_DEPLOYMENT: JSON.stringify(this.server.deployment || {}),
