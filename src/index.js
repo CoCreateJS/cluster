@@ -166,21 +166,26 @@ export class CoCreateServer {
             .filter(([, listener]) => !listener.managedByDns);
         if (!listeners.length && !this.dns) throw new Error('No HTTP or TCP server instances have been created.');
         await this.dns?.start?.();
-        await Promise.all(listeners.map(([port, listener]) => {
-            if (listener.listening) return Promise.resolve();
-            return new Promise((resolve, reject) => {
-                const onError = error => {
-                    listener.off('listening', onListening);
-                    reject(error);
-                };
-                const onListening = () => {
-                    listener.off('error', onError);
-                    resolve();
-                };
-                listener.once('error', onError);
-                listener.once('listening', onListening);
-                listener.listen(port, listener.options?.address || BIND_IP);
-            });
+        await Promise.all(listeners.map(async ([port, listener]) => {
+            if (listener.listening) return;
+            try {
+                await new Promise((resolve, reject) => {
+                    const onError = error => {
+                        listener.off('listening', onListening);
+                        reject(error);
+                    };
+                    const onListening = () => {
+                        listener.off('error', onError);
+                        resolve();
+                    };
+                    listener.once('error', onError);
+                    listener.once('listening', onListening);
+                    listener.listen(port, listener.options?.address || BIND_IP);
+                });
+            } catch (error) {
+                if (!listener.optional) throw error;
+                console.error(`[@cocreate/cluster] Optional QUIC listener on ${port} is unavailable:`, error.message);
+            }
         }));
         if (!usingTcp && this.isWorker && !this.isPrimary && process.connected && this.send) {
             await this.send({ execute: 'worker.listening', state: true });

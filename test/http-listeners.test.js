@@ -41,3 +41,27 @@ test('native HTTP and HTTPS listeners use configured ports and await readiness w
         else process.env.BIND_IP = originalBindIp;
     }
 });
+
+test('an optional QUIC listener failure does not interrupt HTTP listener readiness', async () => {
+    const http = new Listener();
+    const https = new Listener();
+    const quic = new Listener();
+    quic.optional = true;
+    quic.listen = function (port, address) {
+        this.port = port;
+        this.address = address;
+        setImmediate(() => this.handlers.get('error')?.(new Error('QUIC is unavailable')));
+    };
+    const server = {
+        isWorker: true,
+        isPrimary: false,
+        config: { get: key => ({ 'ports.http': 18080, 'ports.https': 18443 }[key]) },
+        http: { 18080: http, 18443: https },
+        quic: { 18443: quic }
+    };
+
+    await CoCreateServer.startEdgeListeners.call(server);
+    assert.equal(http.listening, true);
+    assert.equal(https.listening, true);
+    assert.equal(quic.listening, false);
+});
