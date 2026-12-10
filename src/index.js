@@ -161,7 +161,7 @@ export class CoCreateServer {
         const tcpListeners = nativeServers(this.tcp);
         const usingTcp = tcpListeners.length > 0;
         const registry = usingTcp ? this.tcp : this.http;
-        const BIND_IP = process.env.BIND_IP || '0.0.0.0';
+        const BIND_IP = process.env.BIND_IP || this.bindIp || '0.0.0.0';
         const listeners = [...(usingTcp ? tcpListeners : nativeServers(registry)), ...nativeServers(this.quic)]
             .filter(([, listener]) => !listener.managedByDns);
         if (!listeners.length && !this.dns) throw new Error('No HTTP or TCP server instances have been created.');
@@ -204,6 +204,7 @@ export class CoCreateServer {
             'organizationId': '',
             'host': '',
             'serverId': '',
+            'clusterId': '',
             'isDNS': this.isDNS,
             'isProxy': this.isProxy
         });
@@ -215,6 +216,7 @@ export class CoCreateServer {
 
         this.organizationId = this.organizationId || config.organizationId || null;
         this.host = config.host || null;
+        this.cluster_id = this.cluster_id || config.clusterId || null;
 
         // Resolve both process responsibilities before initializing modules or forking.
         this.workers.configureWorkers(this.config.get('workers'));
