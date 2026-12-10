@@ -1,7 +1,7 @@
 {
   "name": "@cocreate/cluster",
   "version": "4.0.0",
-  "description": "Composable, distributed Node.js cluster runtime for multi-tenant applications. Coordinates worker processes, inter-process communication, mesh networking, HTTP and WebSocket traffic, graceful process lifecycle and sandboxed AST execution.",
+  "description": "Composable Node.js worker supervisor for multi-tenant applications. Coordinates native worker processes, HTTP and WebSocket traffic, graceful lifecycle and sandboxed AST execution.",
   "keywords": [
     "cocreatejs",
     "javascript",
@@ -9,18 +9,14 @@
     "server",
     "runtime",
     "cluster",
-    "worker-threads",
+    "worker-processes",
     "multi-tenant",
     "distributed-systems",
-    "mesh-network",
     "websocket",
-    "ipc",
     "orchestration",
     "stateless-server",
     "websocket-server",
     "secure-connections",
-    "inter-process-communication",
-    "worker-processes",
     "process-lifecycle",
     "distributed-runtime"
   ],
@@ -51,10 +47,8 @@
   "dependencies": {
     "@cocreate/events": "^4.0.0",
     "@cocreate/fetch": "^1.0.0",
-    "@cocreate/coson": "^1.0.0",
     "@cocreate/socket": "^4.0.0",
     "@cocreate/tls": "^2.0.2",
-    "@cocreate/utils": "^2.0.3",
-    "ws": "^8.21.0"
+    "@cocreate/utils": "^2.0.3"
   }
 }

@@ -25,7 +25,6 @@ async function setup(t, overrides = {}) {
         organizationId: 'org-a',
         host: 'server-a.example',
         config: { get() {}, async query() { return undefined; } },
-        ipcSend() {},
         closeEdgeListeners: async () => {},
         restoreEdgeListeners: async () => {},
         workers: new Map(),
@@ -68,25 +67,22 @@ test('state.execute forwards a different worker and returns its response without
     assert.equal(server.state.isShedding, false);
 });
 
-test('primary State forwards a local worker control through native IPC when server.send is unavailable', async t => {
-    const calls = [];
+test('primary State rejects worker controls when the Socket Server communication lifecycle is unavailable', async t => {
     const server = await setup(t, {
         isPrimary: true,
         isWorker: false,
-        workerId: undefined,
-        ipcSend: async payload => { calls.push(payload); return { accepted: true }; }
+        workerId: undefined
     });
     const payload = { execute: 'state.cordon', server: 'server-a', worker: 1, value: true };
-    assert.deepEqual(await server.state.execute(payload), { accepted: true });
-    assert.deepEqual(calls, [{ ...payload, execute: 'cordon' }]);
+    await assert.rejects(server.state.execute(payload), /server\.send is unavailable/);
     assert.equal(server.state.isCordon, false);
 });
 
-test('legacy State events enter the standardized execution lifecycle', async t => {
+test('legacy operation event names are not registered as communication listeners', async t => {
     const server = await setup(t);
     server.emit('cordon', { value: true });
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(server.state.isCordon, true);
+    assert.equal(server.state.isCordon, false);
 });
 
 test('state.execute rejects unknown module operations', async t => {

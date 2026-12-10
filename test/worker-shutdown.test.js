@@ -62,14 +62,14 @@ for (const status of ['failed', 'terminating']) {
     });
 }
 
-test('primary message, direct worker signals, and worker restart each invoke local services', async t => {
+test('State execution and native process signals each invoke local shutdown services', async t => {
     for (const trigger of ['primary', 'SIGTERM', 'SIGINT', 'restart']) {
         await t.test(trigger, async t => {
             const { server, events, order } = await setup(t);
             const reasons = [];
             server.shutdownHandlers.add(reason => reasons.push(reason));
-            if (trigger === 'primary') await events.get('shutdown')();
-            else if (trigger === 'restart') await events.get('restart')({});
+            if (trigger === 'primary') await server.state.execute({ execute: 'state.shutdown' });
+            else if (trigger === 'restart') await server.state.execute({ execute: 'state.restart' });
             else {
                 const listener = process.listeners(trigger).at(-1);
                 await listener();

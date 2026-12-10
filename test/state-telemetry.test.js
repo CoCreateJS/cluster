@@ -15,7 +15,10 @@ test('worker State applies configured proxy and cordon thresholds from local tel
     });
 
     let queryOptions;
-    const db = { execute: async () => ({}) };
+    const db = { execute: async request => {
+        if (request.execute === 'db.object.read') return { success: true, object: [{ primary: { status: 'running' } }] };
+        return { success: true };
+    } };
     const config = { get() {}, async query(type) {
         queryOptions = type;
         return {
@@ -84,7 +87,6 @@ test('standalone primary-worker applies independent DNS and proxy telemetry poli
     });
 
     const writes = [];
-    const sent = [];
     const db = { execute: async request => {
         if (request.execute === 'db.object.read') return { success: true, object: [{ primary: { status: 'running' } }] };
         writes.push(request);
@@ -109,7 +111,7 @@ test('standalone primary-worker applies independent DNS and proxy telemetry poli
         host: 'server.example',
         db,
         config,
-        send: payload => { sent.push(payload); },
+        send: () => assert.fail('Local telemetry policies must not send communication envelopes'),
         workers: new Map(),
         closeEdgeListeners() {},
         restoreEdgeListeners() {}
@@ -138,8 +140,6 @@ test('standalone primary-worker applies independent DNS and proxy telemetry poli
     await emitTelemetry({ cpu: { min: 30, max: 95 }, memory: { min: 60, max: 64 } });
     assert.equal(server.state.isDNS, false, 'explicit DNS disable skips its telemetry policy');
     assert.equal(server.state.isProxy, false, 'proxy recovery remains independent of DNS policy');
-    assert.ok(sent.some(payload => payload.execute === 'dns' && payload.value === true));
-    assert.ok(sent.some(payload => payload.execute === 'proxy' && payload.value === true));
     assert.ok(writes.some(request => request.execute === 'db.object.update' &&
         request.object.state?.isDNS === true && request.object.state?.isProxy === true),
     'the primary publishes dynamic state through the existing server record');

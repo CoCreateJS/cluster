@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import cluster from 'node:cluster';
 import { EventEmitter } from 'node:events';
 import { setImmediate } from 'node:timers/promises';
 import { init as initAutoscaler } from '../../autoscaler/src/index.js';
 import { SocketServer } from '../../socket/src/index.js';
-import IPC from '../src/send/ipc.js';
 
 async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = true } = {}) {
     t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
@@ -13,13 +11,9 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
     const logs = [];
     t.mock.method(console, 'error', (...args) => logs.push(args));
     const processPrevious = new Map(['orgConnected', 'orgDisconnected'].map(event => [event, process.listeners(event)]));
-    const previous = new Map(['message', 'exit'].map(event => [event, cluster.listeners(event)]));
     t.after(() => {
         for (const [event, listeners] of processPrevious) {
             for (const listener of process.listeners(event)) if (!listeners.includes(listener)) process.removeListener(event, listener);
-        }
-        for (const [event, listeners] of previous) {
-            for (const listener of cluster.listeners(event)) if (!listeners.includes(listener)) cluster.removeListener(event, listener);
         }
     });
     const record = { uuid: 'node', clusterId: 'cluster', primary: { status: 'running' },
@@ -32,7 +26,8 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
         workflow: { execute: async request => { calls.push(['terminate', request]); return { success: true }; } },
         state: {
             drain: async value => calls.push(['drain', value]),
-            shutdown: payload => calls.push(['shutdown', payload])
+            shutdown: payload => calls.push(['shutdown', payload]),
+            execute: async payload => calls.push([payload.execute === 'state.drain' ? 'drain' : 'shutdown', payload.value])
         },
         db: { execute: async request => {
             if (request.execute === 'db.object.update') {
@@ -56,7 +51,7 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
         } }
     });
     server.emitAsync = async (method, payload) => { await Promise.all(server.listeners(method).map(listener => listener(payload))); return payload; };
-    server.send = IPC.init(server, new Map());
+    server.send = async payload => payload;
     await initAutoscaler(server);
     const managers = Array.from({ length: workers }, (_, index) => {
         const manager = new EventEmitter();
@@ -88,8 +83,8 @@ test('own-organization last-client grace triggers the existing termination lifec
     assert.equal(calls[2][1], 'terminating');
     const termination = calls.find(call => call[0] === 'terminate')[1];
     assert.equal(termination.execute, 'workflow.deleteOrganizationServer');
-    assert.equal(termination.workflow.deployment.serverId, 'node');
-    assert.equal(termination.workflow.deployment.id, 'vm');
+    assert.equal(termination.deleteOrganizationServer.deployment.serverId, 'node');
+    assert.equal(termination.deleteOrganizationServer.deployment.id, 'vm');
     assert.deepEqual(logs, []);
 });
 
@@ -100,7 +95,7 @@ test('a reconnect during the grace period cancels scale-to-zero', async t => {
     connect(0, 'replacement');
     await advance(t, 120000);
     assert.deepEqual(calls, []);
-    assert.equal(server.organizationWorkers.has('tenant'), true);
+    assert.equal('organizationWorkers' in server, false);
 });
 
 test('low CPU and memory alone cannot remove the last node', async t => {
@@ -128,13 +123,13 @@ test('another organization removal does not terminate this node', async t => {
     assert.deepEqual(calls, []);
 });
 
-test('another worker with clients prevents organization inactivity', async t => {
-    const { managers, connect, calls, server } = await setup(t, { workers: 2 });
+test('a local organization event does not claim cross-worker aggregation', async t => {
+    const { managers, connect, calls, server } = await setup(t, { minimum: 1, workers: 2 });
     managers[0].delete(connect(0));
     connect(1);
     await advance(t, 61000);
     assert.deepEqual(calls, []);
-    assert.equal(server.organizationWorkers.has('tenant'), true);
+    assert.equal('organizationWorkers' in server, false);
 });
 
 for (const options of [{ minimum: 1 }, { enabled: false }]) {
@@ -150,16 +145,16 @@ test('client return recreates the own organization after uniform idle cleanup', 
     const { managers, connect, calls, server } = await setup(t, { minimum: 1 });
     managers[0].delete(connect());
     await advance(t, 60000);
-    assert.equal(server.organizationWorkers.has('tenant'), false);
+    assert.equal('organizationWorkers' in server, false);
     connect(0, 'returned');
-    assert.equal(server.organizationWorkers.has('tenant'), true);
+    assert.equal(managers[0].organizations.has('tenant'), true);
     assert.equal(managers[0].organizations.get('tenant').isRegistered, true);
     assert.deepEqual(calls, []);
 });
 
-test('Socket reports connected once per local cycle and IPC emits once across workers', async t => {
+test('simulated SocketServer instances emit their own local organization lifecycle events', async t => {
     const { server, managers, connect } = await setup(t, { minimum: 1, workers: 2 });
-    const workerReports = [], transitions = [], localEvents = [];
+    const transitions = [], localEvents = [];
     const onConnected = (organizationId, details) => {
         assert.equal(organizationId, 'tenant');
         const socketManager = managers.find(manager => manager.workerId === details.workerId);
@@ -168,30 +163,23 @@ test('Socket reports connected once per local cycle and IPC emits once across wo
     };
     process.on('orgConnected', onConnected);
     t.after(() => process.removeListener('orgConnected', onConnected));
-    const send = server.send;
-    server.send = payload => {
-        if (payload.execute === 'orgConnected') workerReports.push(payload.workerId);
-        return send(payload);
-    };
     server.on('orgConnected', () => transitions.push('connected'));
     server.on('orgDisconnected', () => transitions.push('disconnected'));
     const first = connect(0, 'first');
     const second = connect(0, 'second');
     const third = connect(1, 'third');
-    assert.deepEqual(workerReports, [], 'Socket Server does not directly send presence reports');
     assert.deepEqual(localEvents, [1, 2]);
-    assert.deepEqual(transitions, ['connected']);
+    assert.deepEqual(transitions, ['connected', 'connected']);
     managers[0].delete(first);
     managers[0].delete(second);
     await advance(t, 60000);
-    assert.deepEqual(transitions, ['connected']);
+    assert.deepEqual(transitions, ['connected', 'connected', 'disconnected']);
     managers[1].delete(third);
     await advance(t, 60000);
-    assert.deepEqual(transitions, ['connected', 'disconnected']);
+    assert.deepEqual(transitions, ['connected', 'connected', 'disconnected', 'disconnected']);
     connect(0, 'returned');
-    assert.deepEqual(workerReports, [], 'IPC consumes the process events independently');
     assert.deepEqual(localEvents, [1, 2, 1]);
-    assert.deepEqual(transitions, ['connected', 'disconnected', 'connected']);
+    assert.deepEqual(transitions, ['connected', 'connected', 'disconnected', 'disconnected', 'connected']);
 });
 
 
@@ -210,7 +198,7 @@ test('a worker reconnect during disconnect grace does not emit another local org
 });
 
 
-test('forced tenant disconnection emits once and reaches IPC without Socket Server sending presence', async t => {
+test('forced tenant disconnection emits once without sending a process message', async t => {
     const { server, managers } = await setup(t, { minimum: 1 });
     const transitions = [], local = [];
     const listener = (id, details) => { if (id === 'other') local.push(details); };
@@ -229,7 +217,7 @@ test('forced tenant disconnection emits once and reaches IPC without Socket Serv
     assert.deepEqual(transitions, [['connected', 'other'], ['disconnected', 'other']]);
     assert.equal(local.length, 1);
     assert.equal('retainResources' in local[0], false);
-    assert.equal(server.organizationWorkers.has('other'), false);
+    assert.equal('organizationWorkers' in server, false);
     assert.equal(managers[0].organizations.has('other'), false);
 });
 
@@ -245,7 +233,7 @@ test('forced own-organization cleanup uses the same disconnect event and reactiv
     socket.terminate = () => {};
     managers[0].destroyOrganizations('tenant');
     assert.equal(managers[0].organizations.has('tenant'), false);
-    assert.equal(server.organizationWorkers.has('tenant'), false);
+    assert.equal('organizationWorkers' in server, false);
     connect(0, 'returned');
     assert.deepEqual(transitions, ['connected', 'disconnected', 'connected']);
     assert.deepEqual(calls, []);

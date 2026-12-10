@@ -19,7 +19,6 @@
 import { on as sharedOn, once as sharedOnce, off as sharedOff, emit as sharedEmit } from '@cocreate/events/core';
 import dgram from 'node:dgram';
 import os from 'node:os';
-import { IPC } from './send/index.js';
 import { uuid, getClientInfo, serverQuery } from '@cocreate/utils';
 import getDeployment from './getDeployment.js';
 import Manager from './manager.js';
@@ -110,7 +109,6 @@ export class CoCreateServer {
         if (process.env.SERVER_IS_PROXY !== undefined)
             this.isProxy = optionalBoolean(process.env.SERVER_IS_PROXY);
         this.fetch = Fetch;
-        this.responseListeners = new Map();
 
         // The local worker collection also owns its process lifecycle.
         this.workers = new Workers(this);
@@ -119,9 +117,6 @@ export class CoCreateServer {
         this.isPrimary = this.workers.isPrimary;
         this.isWorker = this.workers.isWorker;
 
-        // Keep native cluster/process IPC for lifecycle control. Application
-        // sends are bound to Socket Server once the worker services are attached.
-        this.ipcSend = IPC.init(this, this.workers.pendingPromises);
     }
 
     async resolveBindIP() {
@@ -161,9 +156,6 @@ export class CoCreateServer {
         const signal = this.state?.shutdownSignal;
         const closed = Promise.all(listeners.map(listener => closeListener(listener, () =>
             this.emit('edgeListenerClosing', { listener }), signal)));
-        if (!usingTcp && this.isWorker && !this.isPrimary && process.connected && this.ipcSend) {
-            return closed.then(() => this.ipcSend({ execute: 'worker.listening', state: false }));
-        }
         return closed;
     }
 
@@ -231,9 +223,6 @@ export class CoCreateServer {
                 console.error(`[@cocreate/cluster] Optional QUIC listener on ${port} is unavailable:`, error.message);
             }
         }));
-        if (!usingTcp && this.isWorker && !this.isPrimary && process.connected && this.ipcSend) {
-            await this.ipcSend({ execute: 'worker.listening', state: true });
-        }
         return registry;
     }
 

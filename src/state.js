@@ -20,7 +20,9 @@ import Http from 'node:http';
 import Https from 'node:https';
 import { exec } from 'node:child_process';
 import { dotNotationToObject, serverQuery } from '@cocreate/utils';
-import { matchesDestination } from './send/destinations.js';
+const matchesDestination = (target, id) => target === undefined ||
+    (id != null && (Array.isArray(target) ? target : [target]).some(value =>
+        (typeof value === 'string' || typeof value === 'number') && String(value) === String(id)));
 
 let server = null;
 let fallbackServers = new Map();
@@ -35,7 +37,6 @@ function closeFallbackServers() {
 let stateConfig = {
     shutdownTimeoutMs: 15000,
     shutdownHandlersTimeoutMs: 10000,
-    meshCloseDelayMs: 1500,
     enabled: true
 };
 
@@ -92,12 +93,11 @@ export function runShutdownHandlers(reason) {
     return pending;
 }
 
-/** Worker signals, application restarts, and primary shutdown messages share cleanup. */
+/** Native process signals and local State operations share bounded cleanup. */
 export function shutdownWorker(reason) {
     if (server.state?.workerShutdownPromise) return server.state.workerShutdownPromise;
     if (server.state) {
         server.state.isShuttingDown = true;
-        server.state.shutdownDeadline = Date.now() + (Number(stateConfig.shutdownTimeoutMs) || 15000);
     }
     const pending = (async () => {
         // Start services before drain tears down sockets and organization context.
@@ -105,15 +105,8 @@ export function shutdownWorker(reason) {
         await drain(true, true);
         await services;
         await save('stopped');
-        const deadline = Number(server.state?.shutdownDeadline);
-        const remaining = Number.isFinite(deadline) ? Math.max(0, deadline - Date.now())
-            : Number(stateConfig.shutdownTimeoutMs) || 15000;
-        const flushed = await server.flushIpc?.(remaining);
-        if (flushed === false)
-            console.error('[@cocreate/cluster] Worker shutdown left unsettled IPC requests.');
         process.exitCode = 0;
-        if (process.connected && typeof process.disconnect === 'function') process.disconnect();
-        else process.exit(0);
+        process.exit(0);
     })();
     if (server.state) server.state.workerShutdownPromise = pending;
     return pending;
@@ -136,7 +129,6 @@ export async function loadStateConfig() {
     const resolved = {
         shutdownTimeoutMs: 15000,
         shutdownHandlersTimeoutMs: 10000,
-        meshCloseDelayMs: 1500,
         enabled: true
     };
     if (sysConfig) dotNotationToObject(sysConfig, resolved);
@@ -177,9 +169,9 @@ async function applyTelemetryState(data = {}) {
             return Number.isFinite(value) && value <= rule.off;
         });
         if (!server.state.isCordon && cordonOn)
-            await executeState({ execute: 'state.cordon', value: true }, { internalCall: true });
+            await server.state.execute({ execute: 'state.cordon', value: true });
         else if (server.state.isCordon && cordonOff)
-            await executeState({ execute: 'state.cordon', value: false }, { internalCall: true });
+            await server.state.execute({ execute: 'state.cordon', value: false });
     }
 
     const proxyPolicies = configuredPolicies(stateConfig.proxy);
@@ -193,8 +185,8 @@ async function applyTelemetryState(data = {}) {
             const value = telemetryMetric(data, rule.metric).min;
             return Number.isFinite(value) && value <= rule.off;
         });
-        if (!server.state.isDNS && dnsOn) await executeState({ execute: 'state.dns', value: true });
-        else if (server.state.isDNS && dnsOff) await executeState({ execute: 'state.dns', value: false });
+        if (!server.state.isDNS && dnsOn) await server.state.execute({ execute: 'state.dns', value: true });
+        else if (server.state.isDNS && dnsOff) await server.state.execute({ execute: 'state.dns', value: false });
     }
 
     if (server.isProxy !== false) {
@@ -206,13 +198,13 @@ async function applyTelemetryState(data = {}) {
             const value = telemetryMetric(data, rule.metric).min;
             return Number.isFinite(value) && value <= rule.off;
         });
-        if (!server.state.isProxy && proxyOn) await executeState({ execute: 'state.proxy', value: true });
-        else if (server.state.isProxy && proxyOff) await executeState({ execute: 'state.proxy', value: false });
+        if (!server.state.isProxy && proxyOn) await server.state.execute({ execute: 'state.proxy', value: true });
+        else if (server.state.isProxy && proxyOff) await server.state.execute({ execute: 'state.proxy', value: false });
     }
 }
 
 /**
- * Registers process signal handlers (SIGINT, SIGTERM, SIGBREAK) and primary/worker IPC event bindings.
+ * Registers native process signal handlers.
  */
 function setupSignalHandlers() {
     if (server?.isPrimary) {
@@ -249,13 +241,6 @@ async function executeState(payload = {}, options = {}) {
     if (!targetsCurrentContext) {
         if (typeof server.send === 'function') return server.send(payload);
 
-        // The primary has no application Socket Server. Preserve its native
-        // IPC path for controls addressed to one of its own worker processes.
-        const targetsLocalWorker = matchesDestination(payload.server, server.id) &&
-            payload.worker !== undefined && !matchesDestination(payload.worker, server.workerId);
-        if (server.isPrimary && targetsLocalWorker && typeof server.ipcSend === 'function') {
-            return server.ipcSend({ ...payload, execute: operation });
-        }
         throw new Error(`State destination is remote and server.send is unavailable: ${payload.execute}`);
     }
 
@@ -273,10 +258,6 @@ async function executeState(payload = {}, options = {}) {
     }
 }
 
-function bindLegacyStateEvent(event, options = {}) {
-    server.on(event, payload => executeState({ ...payload, execute: `state.${event}` }, options));
-}
-
 /**
  * Formats a CRUD update payload targeting the server document in the database.
  * 
@@ -292,7 +273,6 @@ export function getServerObject(data = {}) {
             uuid: server.id
         },
         upsert: true,
-        broadcast: true,
         organizationId: server.organizationId,
         host: server.host
     };
@@ -315,20 +295,6 @@ async function persistLifecycle(payload, attempts = 5) {
                     : [];
 
             if (!errors.length) {
-                if (response?.success && payload.broadcast && typeof server.send === 'function') {
-                    void Promise.resolve().then(() => server.send({ ...response, execute: 'db.object.update' }))
-                        .catch(error => console.error('[@cocreate/cluster] Unable to broadcast server state:', error.message));
-                }
-                if (server.manager?.organizationId) {
-                    try {
-                        const { uuid, ...object } = payload.object;
-                        await server.manager.send({
-                            ...payload, execute: 'db.object.update', object,
-                            filter: { query: serverQuery(server.id), limit: 1 }
-                        }, { timeoutMs: 3000 });
-                    }
-                    catch { console.error('[@cocreate/cluster] Unable to mirror server state to its manager.'); }
-                }
                 return response;
             }
             lastError = new Error(errors
@@ -367,9 +333,7 @@ export async function save(overrideStatus) {
             throw new Error('Unable to read server status before saving state.');
         }
         const primary = current.object?.[0]?.primary;
-        const recoveringMeshFailure = primary?.status === 'failed' && primary.failure?.source === 'mesh' &&
-            server.isPrimary && !server.state?.isShuttingDown && (!overrideStatus || overrideStatus === 'running');
-        if (primary?.status === 'terminating' || (primary?.status === 'failed' && !recoveringMeshFailure)) return;
+        if (primary?.status === 'terminating' || primary?.status === 'failed') return;
     }
     if (server?.isPrimary) {
         const primaryStatus = overrideStatus || (server.state?.isShuttingDown ? 'stopped' : 'running');
@@ -467,13 +431,10 @@ export async function cordon(value = true, internalCall = false) {
         } else {
             await server.restoreEdgeListeners();
         }
-        if (!server.isPrimary && (server.ipcSend || server.send)) {
-            (server.ipcSend || server.send)({ execute: 'worker_state_change', isCordoned: isCordon });
-        }
     }
     if (server.isPrimary) evaluatePrimaryFallback();
 
-    if (server.isPrimary && !internalCall) {
+    if (!internalCall) {
         await save();
     }
     
@@ -524,11 +485,8 @@ export async function shed(arg, internalCall = false) {
         await cordon(false, true);
     }
 
-    if (server.isWorker && !server.isPrimary && (server.ipcSend || server.send)) {
-        (server.ipcSend || server.send)({ execute: 'worker_state_change', isShedding: server?.state?.isShedding });
-    }
 
-    if (server.isPrimary && !internalCall) {
+    if (!internalCall) {
         await save();
     }
 
@@ -567,11 +525,8 @@ export async function drain(value = true, internalCall = false) {
         await cordon(false, true);
     }
 
-    if (server.isWorker && !server.isPrimary && (server.ipcSend || server.send)) {
-        (server.ipcSend || server.send)({ execute: 'worker_state_change', isDraining: server?.state?.isDraining });
-    }
 
-    if (server.isPrimary && !internalCall) {
+    if (!internalCall) {
         await save();
     }
 
@@ -587,12 +542,7 @@ export async function proxy(value = true, internalCall = false) {
     if (isProxy && server?.isProxy === false) return;
     if (!server?.state || server.state.isProxy === isProxy) return;
     server.state.isProxy = isProxy;
-    if (!internalCall && (server.ipcSend || server.send)) {
-        await (server.ipcSend || server.send)({ execute: 'proxy', value: isProxy, broadcast: true });
-    }
-    // The primary publishes dynamic state separately from configuration after
-    // worker telemetry has propagated through the normal IPC event.
-    if (server.isPrimary) await save();
+    await save();
 }
 
 /** Marks this node as DNS-only for routing, while preserving configured intent. */
@@ -603,10 +553,7 @@ export async function dns(value = true, internalCall = false) {
     if (isDNS && server?.isDNS === false) return;
     if (!server?.state || server.state.isDNS === isDNS) return;
     server.state.isDNS = isDNS;
-    if (!internalCall && (server.ipcSend || server.send)) {
-        await (server.ipcSend || server.send)({ execute: 'dns', value: isDNS, broadcast: true });
-    }
-    if (server.isPrimary) await save();
+    await save();
 }
 
 /**
@@ -617,10 +564,7 @@ export async function dns(value = true, internalCall = false) {
  */
 export async function restart(payload = {}, fromEvent = false) {
     if (!fromEvent) {
-        const sendPayload = (payload && typeof payload === 'object') ? payload : {};
-        sendPayload.execute = 'restart';
-        if (server.ipcSend || server.send) (server.ipcSend || server.send)(sendPayload);
-        return;
+        return server.state.execute({ ...(payload && typeof payload === 'object' ? payload : {}), execute: 'state.restart' });
     }
 
     if (server.isPrimary) {
@@ -645,11 +589,7 @@ export async function restart(payload = {}, fromEvent = false) {
  */
 export function reboot(payload = {}, fromEvent = false) {
     if (!fromEvent) {
-        const sendPayload = (payload && typeof payload === 'object') ? payload : {};
-        sendPayload.execute = 'reboot';
-        if (!server.isPrimary) sendPayload.primary = true;
-        if (server.ipcSend || server.send) (server.ipcSend || server.send)(sendPayload);
-        return;
+        return server.state.execute({ ...(payload && typeof payload === 'object' ? payload : {}), execute: 'state.reboot' });
     }
 
     if (!server.isPrimary) return;
@@ -657,9 +597,6 @@ export function reboot(payload = {}, fromEvent = false) {
     console.log(`[@cocreate/cluster] [PRIMARY] OS Reboot requested. Commencing graceful shutdown before kernel reboot...`);
     if (server.state) server.state.status = 'REBOOTING';
     
-    if (server.cluster) {
-        server.cluster.send({ execute: 'mesh.node_status_update', serverId: server.id, broadcast: true, status: 'REBOOTING' });
-    }
     save();
 
     triggerGlobalShutdown('OS_REBOOT', () => {
@@ -681,11 +618,7 @@ export function reboot(payload = {}, fromEvent = false) {
  */
 export function shutdown(payload = {}, fromEvent = false) {
     if (!fromEvent) {
-        const sendPayload = (payload && typeof payload === 'object') ? payload : {};
-        sendPayload.execute = 'shutdown';
-        if (!server.isPrimary) sendPayload.primary = true;
-        if (server.ipcSend || server.send) (server.ipcSend || server.send)(sendPayload);
-        return;
+        return server.state.execute({ ...(payload && typeof payload === 'object' ? payload : {}), execute: 'state.shutdown' });
     }
 
     if (!server.isPrimary) return;
@@ -705,7 +638,7 @@ export function shutdown(payload = {}, fromEvent = false) {
 }
 
 /**
- * Orchestrates global cluster shutdown sequence across workers and mesh nodes.
+ * Orchestrates graceful shutdown across the primary and its native workers.
  * 
  * @param {string} reason - Cause for shutdown sequence initiation
  * @param {Function} [completionCallback] - Completion callback function
@@ -733,25 +666,6 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
 
     // Step 1: Execute primary drain
     await drain(true, true);
-
-    // Step 2: Notify mesh cluster
-    if (server.cluster) {
-        server.cluster.send({
-            execute: 'mesh.node_status_update',
-            serverId: server.id,
-            broadcast: true,
-            status: (server.state?.status || 'STOPPED').toLowerCase(),
-            reason: reason
-        });
-        
-        setTimeout(() => {
-            if (server.cluster && typeof server.cluster.close === 'function') {
-                server.cluster.close(reason);
-            }
-            if (server.state) server.state.isMeshClosed = true;
-            console.log("[@cocreate/cluster] [PRIMARY] Mesh closed successfully.");
-        }, stateConfig.meshCloseDelayMs);
-    }
 
     let finalizing;
     const finalizeShutdown = () => {
@@ -785,14 +699,9 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
         }, stateConfig.shutdownTimeoutMs);
     }
 
-    // Step 4: Command worker processes to shut down
-    if (server.ipcSend || server.send) {
-        try {
-        await (server.ipcSend || server.send)({ execute: 'shutdown', broadcast: true });
-        } catch (error) {
-            console.error('[@cocreate/cluster] Failed to dispatch worker shutdown:', error.message);
-        }
-    }
+    // Native cluster worker handles deliver SIGTERM; each worker's process
+    // signal handler runs its bounded State shutdown lifecycle.
+    server.workers?.clear?.();
     
     if (server.workers && server.workers.size === 0) {
         console.log("[@cocreate/cluster] [PRIMARY] No active workers detected. Concluding shutdown.");
@@ -856,12 +765,9 @@ export function evaluatePrimaryFallback() {
     }
 }
 
-/** Applies worker listener readiness reported through the normal IPC route. */
-async function handleWorkerListening(payload) {
+/** Publishes readiness after Node reports every native worker listening. */
+async function handleWorkersReady() {
     if (!server?.isPrimary) return;
-    const worker = server.workers?.setListening(payload.workerId, payload.state);
-    if (!worker) return;
-
     evaluatePrimaryFallback();
     const workersReady = server.workers.size > 0 &&
         [...server.workers.values()].every(item => item.isListening);
@@ -890,12 +796,6 @@ export async function init(serverInstance) {
     await loadStateConfig();
     setupSignalHandlers();
 
-    for (const operation of ['cordon', 'shed', 'drain']) bindLegacyStateEvent(operation);
-    for (const operation of ['proxy', 'dns', 'restart']) bindLegacyStateEvent(operation, { internalCall: true });
-    if (server.isPrimary) {
-        bindLegacyStateEvent('reboot', { internalCall: true });
-        bindLegacyStateEvent('shutdown', { internalCall: true });
-    }
     if (server.isWorker) {
         server.on('telemetry', payload => {
             applyTelemetryState(payload?.data || payload).catch(error => {
@@ -903,7 +803,6 @@ export async function init(serverInstance) {
             });
         });
     }
-    server.on('worker.listening', handleWorkerListening);
 
     return {
         config: stateConfig,
@@ -918,6 +817,7 @@ export async function init(serverInstance) {
         isProxy: false,
         sheddingOrgs: new Set(),
         execute: executeState,
+        workersReady: handleWorkersReady,
         getServerObject,
         save,
         cordon,

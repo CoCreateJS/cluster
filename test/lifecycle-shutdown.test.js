@@ -20,10 +20,9 @@ async function setup(t) {
     const server = {
         config: { get() {}, async query() {} },
         id: 'server-1', isPrimary: true, isWorker: true, organizationId: 'platform', host: 'platform.test',
-        on() {}, workers: new Map(),
+        on() {}, workers: Object.assign(new Map(), { clear() { order.push('shutdown-workers'); } }),
         closeEdgeListeners: () => order.push('cordon'), restoreEdgeListeners() {},
         db: { execute: async request => { if (request.execute === 'db.object.read') return { object: [] }; order.push('persist'); return { object: [request.object] }; } },
-        send: () => order.push('shutdown-workers')
     };
     server.state = await State.init(server);
     return { order, server, triggerGlobalShutdown };
@@ -161,7 +160,7 @@ test('edge listener drain waits for native close callbacks', async () => {
 });
 
 
-test('the primary can recover its own Mesh failure without deleting missed-message evidence', async t => {
+test('a failed primary remains terminal after removal of Cluster mesh transport', async t => {
     const { server } = await setup(t);
     const writes = [];
     server.db.execute = async request => {
@@ -172,9 +171,7 @@ test('the primary can recover its own Mesh failure without deleting missed-messa
         return { object: [request.object] };
     };
     await server.state.save('running');
-    assert.equal(writes.length, 1);
-    assert.equal(writes[0].object.primary.status, 'running');
-    assert.equal('queuedMessages' in writes[0].object, false);
+    assert.equal(writes.length, 0);
     await server.state.save('stopped');
-    assert.equal(writes.length, 1, 'shutdown cannot erase a failure');
+    assert.equal(writes.length, 0, 'shutdown cannot erase a failure');
 });

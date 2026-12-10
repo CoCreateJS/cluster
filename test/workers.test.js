@@ -101,7 +101,7 @@ test('add passes custom environment options while preserving runtime bootstrap i
     assert.equal(record.id, 1);
     assert.deepEqual(forks[0].env, {
         FEATURE: 'enabled', WORKER_ID: '1', serverId: server.id, SERVER_IP: server.ip,
-        SERVER_DEPLOYMENT: JSON.stringify(server.deployment)
+        SERVER_BIND_IP: '', SERVER_DEPLOYMENT: JSON.stringify(server.deployment)
     });
 });
 
@@ -121,26 +121,23 @@ test('set updates metadata in place without modifying process identity or readin
     assert.equal(workers.size, 1);
 });
 
-test('delete requests graceful shutdown once, keeps tracking until exit, and suppresses respawn', async t => {
+test('delete signals the native worker once, keeps tracking until exit, and suppresses respawn', async t => {
     const { workers, forks, calls, exit } = setup(t);
     const record = workers.add();
     assert.equal(workers.delete(record.id), undefined);
     workers.delete(record.id);
     assert.equal(workers.get(record.id), record);
     assert.equal(workers.size, 1);
-    assert.deepEqual(calls.filter(Array.isArray),
-        [['server.send', { execute: 'shutdown', primary: false, worker: record.id, server: 'node-1' }]]);
+    assert.equal(calls.filter(item => Array.isArray(item) && item[0] === 'kill' && item[1] === 'SIGTERM').length, 1);
     await exit(record.process);
     assert.equal(workers.size, 0);
     t.mock.timers.tick(2000);
     assert.equal(forks.length, 1);
 });
 
-test('delete falls back to a graceful signal when IPC is unavailable', async t => {
+test('delete uses the native process signal for graceful State cleanup', async t => {
     const { workers, calls, exit } = setup(t);
     const record = workers.add();
-    delete workers.server.send;
-    record.process.send = () => { throw new Error('channel closed'); };
     workers.delete(record.id);
     assert(calls.some(item => Array.isArray(item) && item[0] === 'kill' && item[1] === 'SIGTERM'));
     assert.equal(workers.size, 1);
@@ -218,10 +215,23 @@ test('CoCreateServer exposes the managed Map without a runtime totalWorkers prop
     const { CoCreateServer, ClusterManager } = await import('../src/index.js');
     const server = new CoCreateServer();
     assert(server.workers instanceof Workers);
-    assert.equal(server.cluster, undefined, 'application mesh startup is disabled');
-    assert.equal(typeof server.ipcSend, 'function', 'native lifecycle IPC remains available');
+    assert.equal(server.send, undefined, 'Cluster does not install a parallel send lifecycle');
     assert.equal(ClusterManager, Workers);
     assert.equal('totalWorkers' in server, false);
+});
+
+test('worker listening readiness comes from Node cluster lifecycle events', t => {
+    const { workers, forks } = setup(t, 2);
+    let ready = 0;
+    workers.server.state.workersReady = () => { ready++; };
+    const first = workers.add();
+    const second = workers.add();
+    forks[0].worker.emit('listening', {});
+    assert.equal(first.isListening, true);
+    assert.equal(ready, 0);
+    forks[1].worker.emit('listening', {});
+    assert.equal(second.isListening, true);
+    assert.equal(ready, 1);
 });
 
 test('CoCreateServer initializes clusterId from the standardized process environment key', async t => {

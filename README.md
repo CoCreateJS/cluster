@@ -1,6 +1,6 @@
 # CoCreate Server
 
-A secure, stateless, clustered headless server built for high-performance multi-tenancy, real-time collaboration, dynamic process orchestration, and distributed mesh execution. This module serves as the primary orchestrator of the CoCreate ecosystem.
+A secure, stateless, clustered headless server built for high-performance multi-tenancy, real-time collaboration, native process supervision, and distributed Socket execution. This module serves as the primary orchestrator of the CoCreate ecosystem.
 
 ---
 
@@ -12,11 +12,10 @@ For a complete guide, deployment examples, and API reference, visit the **CoCrea
 
 - [Architectural Overview & Core Design](#architectural-overview--core-design)
 - [Core Server Modules](#core-server-modules)
-- [Component Mesh Architecture](#component-mesh-architecture)
+- [Component Runtime Architecture](#component-runtime-architecture)
 - [Programmatic API Reference](#programmatic-api-reference)
 - [Ingress & Connection Controls](#ingress--connection-controls)
 - [Process & OS Lifecycle Management](#process--os-lifecycle-management)
-- [IPC Transport Engine](#ipc-transport-engine)
 - [Distributed Cluster Orchestration](#distributed-cluster-orchestration)
 - [Targeting Matrix & Routing Directives](#targeting-matrix--routing-directives)
 - [Self-Healing & Jittered Reconnection Logic](#self-healing--jittered-reconnection-logic)
@@ -36,7 +35,7 @@ For a complete guide, deployment examples, and API reference, visit the **CoCrea
 
 `@cocreate/cluster` is engineered to run stateless, highly available workloads across multi-core systems and distributed cloud infrastructure.
 
-### Clustered IPC Architecture
+### Native worker supervision
 
 The server operates a **Primary** process that manages the cluster and forks worker processes across CPU cores. With zero configured workers, the primary also performs worker responsibilities in the same process.
 
@@ -45,7 +44,7 @@ The Primary process is responsible for:
 - Cluster orchestration
 - Worker lifecycle management
 - Fallback HTTP/HTTPS listeners
-- Inter-process communication (IPC)
+- Native worker process supervision
 
 Each Worker runs an identical application stack handling:
 
@@ -68,7 +67,7 @@ affinity or intercluster communication.
 
 $$
 \text{Primary Process}
-\xrightarrow{\text{Native IPC}}
+\xrightarrow{\text{Node.js cluster lifecycle}}
 \begin{cases}
 \text{Worker 1}\\
 \text{Worker 2}\\
@@ -92,17 +91,15 @@ When every worker enters draining or cordoned mode, the Primary process automati
 | Module | Purpose |
 | --- | --- |
 | `index.js` | Primary server orchestrator |
-| `send/ipc.js` | Inter-process communication engine |
-| `send/socket/` | Inter-server communication |
 | `getDeployment.js` | Infrastructure detection |
 | `getIp.js` | Public and private IP resolution |
 
 ---
 
-## Component Mesh Architecture
+## Component Runtime Architecture
 
 `@cocreate/cluster` creates the server object and owns process management,
-worker lifecycle, IPC, local routing, and the inter-server mesh. The separate
+worker lifecycle and local process state. The separate
 `@cocreate/server` entry point composes the runtime: it initializes service
 modules and attaches them to the Cluster-created server object before calling
 `server.init()`. Cluster consumes those services from the server object; it does
@@ -161,12 +158,10 @@ HTTP handler resolves organization scope, authorizes the payload, and dispatches
 to API, database, workflow, or a registered server event. Manager has no inbound HTTP
 handler; its `server.manager` connection only sends requests.
 
-State's existing persistence helper mirrors successful state.save envelopes once
-after the local write. Each worker sends its existing worker section; the primary
-sends its existing primary/node section. Mirror delivery has a three-second timeout;
-failure is logged without failing or repeating local persistence. There is no
-delivery queue or replay, and direct database writes outside this path are not captured.
-Telemetry is not mirrored.
+State saves update the local `servers` record through standard DB CRUD. Native DB
+awareness distributes that mutation to registered peers; State does not issue a
+second manager write or explicit broadcast. Telemetry samples follow the same DB
+distribution lifecycle.
 
 AutoScaler uses manager.send at its existing send points and preserves its drain,
 capacity and recovery sequence. Unmanaged scaling uses server.workflow.execute; both operations target parent workflows. Initial
@@ -264,7 +259,6 @@ Every server instance extends Node.js `EventEmitter`.
 | `workers` | ID-keyed `Workers` Map with local lifecycle methods |
 | `state` | Current server state |
 | `send()` | Bound to Socket Server for application message distribution |
-| `ipcSend()` | Native process IPC used for worker lifecycle and state communication |
 
 ### Local worker collection
 
@@ -300,10 +294,10 @@ processes have no child entries of their own; their empty collections report zer
 The existing persisted/telemetry `totalWorkers` field derives from the live Map,
 rather than acting as another runtime counter.
 
-`server.workers` is the local process collection. Mesh is attached as
-`server.cluster`; its implementation remains in `src/send/socket/`. The `ClusterManager`
-named export and manager `.workers` view remain compatibility references to the
-worker collection. `server.cluster` no longer aliases workers.
+`server.workers` is the local process collection. Node cluster worker handles own
+forking, listening readiness, exit tracking, respawn, and signal-based graceful
+shutdown. The `ClusterManager` named export and manager `.workers` view refer to
+the worker collection.
 
 ### Server identity
 
@@ -318,7 +312,7 @@ origin and Awareness metadata omit `clusterId` when it is unavailable.
 
 ### Sending
 
-Use `server.send(envelope)` from a worker process. It is bound to
+Use `server.send(envelope)` from a server process. It is bound to
 `server.socket.send()` and routes application messages using the organization's
 persisted awareness and client records. Keep the operation in `execute`, for
 example `db.object.read`.
@@ -332,31 +326,12 @@ example `db.object.read`.
 | `uuid`, `response` | Request correlation. Socket Server preserves awaited responses for local and outbound Socket Client delivery. |
 
 Socket Server delivers to matching active local sockets first. For destinations
-without a local socket, it uses the existing Socket Client attached at
-`server.socket.client`: workers on the same server use `localhost` and their
-dedicated WSS port; remote workers use `${serverId}.${host}` and their dedicated
-WSS port. Socket Client owns connection creation, authentication, reuse,
-reconnection and response handling. Native IPC remains available as
-`server.ipcSend()` for process lifecycle and state communication; it is not the
-application message distribution path. Cluster mesh application send startup
-is disabled while its implementation remains available for later migration.
+without a local socket, the Socket package's existing client handles connection
+creation, authentication, reuse, reconnection, and response handling. Cluster
+does not provide a second application transport or worker message bus. Node's
+native cluster lifecycle events supervise worker processes; application envelopes
+use the Socket Server `server.send()` lifecycle.
 
-### CoSON transport representation
-
-Cluster encodes every IPC and peer Socket message with
-`encode(message, { operators: false })` and decodes every received frame with
-`decode(frame, { operators: false })`. Messages must already use CoSON's
-prepared operator representation. Cluster preserves operators and root
-`$binary` descriptors; it does not construct native dates, typed arrays, or
-other application values. Application code and the AST engine own preparation
-and any later reconstruction.
-
-Peer Socket transport carries the CoSON frame as binary. The existing Socket
-chunk framing operates on those raw frame bytes and reassembles them before
-decode. IPC sends the same CoSON byte frame directly using Node's advanced
-serialization; it does not add application chunking. Primary and worker
-forwarding therefore retain the same prepared representation across IPC and
-Mesh routes.
 
 ### Status Events
 
@@ -507,147 +482,29 @@ Gracefully powers off the machine after draining connections.
 
 ---
 
-## Native IPC and Socket message routing
+## Socket message routing
 
-Native IPC synchronizes Primary and Worker processes for lifecycle and state
-messages. Application envelopes use Socket Server's `server.send()` path and
-the existing Socket Client for worker destinations. The Cluster mesh and
-application IPC send binding are disabled during this migration; both
-implementations remain in `src/send/` for later migration.
-
-Browser to server/worker:
-
-```javascript
-await CoCreate.socket.send({
-	execute: "state.cordon",
-	server: "server_b_id",
-	worker: 2,
-	value: true
-});
-```
-
-The message follows this path:
+Application messages use Socket Server's `server.send()` lifecycle and the
+existing Socket Client for peer destinations. The message follows this path:
 
 ```text
 CoCreate.socket.send(data)
-    -> socket server
+    -> Socket Server
     -> server.send(data)
-    -> DB destination lookup
-    -> local Socket Server or outbound Socket Client
+    -> DB awareness and destination lookup
+    -> local Socket Server or Socket Client
 ```
 
-Inside a server process, use `server.send()` directly.
-
-Broadcast:
-
-```javascript
-server.send({
-	execute: "custom_worker_event",
-	broadcast: true,
-	data: {
-		status: "ok"
-	}
-});
-```
-
-Target worker:
-
-```javascript
-server.send({
-	execute: "state.restart",
-	worker: 2
-});
-```
-
-Multiple workers:
-
-```javascript
-server.send({
-	execute: "state.drain",
-	worker: [1, 3]
-});
-```
-
-Worker control messages use the same envelope:
-
-```javascript
-// Allow or prevent new traffic on one worker.
-server.send({
-	execute: "state.cordon",
-	server: "server_b_id",
-	worker: 2,
-	value: true
-});
-
-// Drain a worker's active connections and cordon it.
-server.send({
-	execute: "state.drain",
-	server: "server_b_id",
-	worker: 2,
-	value: true
-});
-
-// Shed selected organizations from a worker.
-server.send({
-	execute: "state.shed",
-	server: "server_b_id",
-	worker: 2,
-	organizations: ["org_abc123"]
-});
-
-// Stop shedding and allow the worker to accept traffic again.
-server.send({
-	execute: "state.shed",
-	server: "server_b_id",
-	worker: 2,
-	organizations: false
-});
-```
-
-Primary process and host lifecycle controls target `primary: true`:
-
-```javascript
-server.send({
-	execute: "state.restart",
-	server: "server_b_id",
-	primary: true
-});
-
-server.send({
-	execute: "state.reboot",
-	server: "server_b_id",
-	primary: true
-});
-
-server.send({
-	execute: "state.shutdown",
-	server: "server_b_id",
-	primary: true
-});
-```
-
-`restart` restarts the server application. `reboot` and `shutdown` operate on
-the host and therefore should be exposed only through an authorized control
-surface with explicit confirmation.
-
-Broadcasting is opt-in: set `broadcast: true` only when a message should reach
-all eligible targets. An explicit `worker` target takes precedence over
-broadcast worker selection.
-
-Messages carrying `organizationId` use the organization's persisted awareness
-and client records for Socket Server destination discovery. The field is a
-routing scope, not a request to broadcast. `server.send()` is the Socket Server
-send method; native IPC is available as `server.ipcSend()` for process lifecycle
-and state messages.
-
----
+Inside a server process, use `server.send()` directly. State operations use the
+normal `state.*` envelope and are executed by the destination's
+`server.state.execute()` method. Primary shutdown signals native worker handles;
+each worker's process signal handler performs bounded service cleanup.
 
 ## Distributed Cluster Orchestration
 
-Cluster's application Socket mesh startup is disabled during this migration.
-Its implementation remains in `src/send/socket/` for later migration. Application
-messages use Socket Server destination discovery and the existing Socket Client;
-native IPC remains enabled for process management and state communication.
+Cluster owns native process supervision only. Distributed application messages,
+request/response correlation, and peer Socket connections use the existing
+Socket Server and Socket Client lifecycle.
 
 ---
 
@@ -719,15 +576,15 @@ Once the final client disconnects:
 
 1. A 60-second timer begins.
 2. Workers release tenant resources.
-3. Peer servers receive notification.
-4. Database pools, telemetry buffers, and mesh tunnels are released.
+3. Socket peers receive lifecycle notification.
+4. Database pools and telemetry buffers are released.
 
 ---
 
 ## Security-Hardened Design
 
 - Mutual TLS encrypted cluster communication
-- Dedicated internal mesh network
+- Awareness-based Socket destination discovery
 - Automatic UUID generation for distributed tracing
 - TLS listeners and certificate lifecycle managed through `@cocreate/tls`
 
@@ -953,13 +810,11 @@ After persisting a managed server terminating update, Manager schedules cleanup 
 ### Organization removal and scale-to-zero
 
 Mesh emits organization.active from activation and organization-socket registration,
-and organization.inactive from its existing close/removal callbacks. Organization close
-sends the existing mesh.orgDeleted frame before closing its sockets. AutoScaler consumes
+and organization.inactive from its existing close/removal callbacks. Organization close removes its local sockets and persists client lifecycle changes through the existing Socket and DB operations. AutoScaler consumes
 these confirmed signals for its own organization: minClusterSize zero permits the existing
 scaleIn lifecycle, while CPU/memory alone cannot remove the final node. Socket Server's
-existing grace period and IPC worker aggregation remain responsible for local activity
-tracking; the own organization can report idle without unloading services needed for shutdown.
+existing grace period remains responsible for local activity tracking; the own organization can report idle without unloading services needed for shutdown.
 # Event API
 
-The server `on`, `once`, `off`, and `emit` methods delegate to `@cocreate/events/core`. Event names match exactly, while expression subscriptions use CoCreate Evaluate. IPC and Socket remain responsible for communication between separate runtimes.
+The server `on`, `once`, `off`, and `emit` methods delegate to `@cocreate/events/core`. Event names match exactly, while expression subscriptions use CoCreate Evaluate. Socket Server and its Socket Client remain responsible for communication between separate runtimes.
 

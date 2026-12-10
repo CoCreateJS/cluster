@@ -46,7 +46,6 @@ export class Workers extends Map {
         super();
         this.server = server;
         this.isPrimary = cluster.isPrimary;
-        this.pendingPromises = new Map();
         this.awareness = new Map();
         this.workerId = this.isPrimary ? null : (parseInt(process.env.WORKER_ID, 10) || 1);
     }
@@ -99,6 +98,8 @@ export class Workers extends Map {
         const worker = this.get(workerId);
         if (!worker || this.#deleting.has(workerId)) return;
         worker.isListening = Boolean(isListening);
+        if (worker.isListening && [...this.values()].every(item => item.isListening))
+            this.server.state?.workersReady?.();
         return worker;
     }
 
@@ -212,14 +213,9 @@ export class Workers extends Map {
         this.#deleting.add(workerId);
         record.isListening = false;
         this.server.state?.evaluatePrimaryFallback?.();
-        const stop = () => record.process.kill('SIGTERM');
-        const sendControl = this.server.ipcSend || this.server.send;
-        if (typeof sendControl !== 'function') {
-            stop();
-            return;
-        }
-        sendControl({ execute: 'shutdown', primary: false, worker: workerId, server: this.server.id })
-            .catch(stop);
+        // Node's native cluster process handle delivers SIGTERM directly; the
+        // worker State signal handler performs bounded service cleanup.
+        record.process.kill('SIGTERM');
     }
 
     /** Clear the managed collection through the same worker shutdown lifecycle. */
@@ -247,6 +243,7 @@ export class Workers extends Map {
         worker.on('error', error => {
             console.error(`[@cocreate/cluster] [PRIMARY] Error on Worker ${workerId}:`, error.message);
         });
+        worker.on('listening', () => this.setListening(workerId, true));
         const record = {
             id: workerId,
             pid: worker.process.pid,
