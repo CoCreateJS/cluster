@@ -28,7 +28,7 @@ test('worker readiness travels through IPC and is applied by State', async t => 
     };
     const server = new EventEmitter();
     Object.assign(server, {
-        id: 'node-1', cluster_id: 'cluster-1', isPrimary: true,
+        id: 'node-1', clusterId: 'cluster-1', isPrimary: true,
         workers,
         config: { get() {} },
         repository: { publish: async () => effects.push('published') }

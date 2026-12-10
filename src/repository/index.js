@@ -8,10 +8,10 @@ import { publishRepository } from './upload.js';
 export async function init(server) {
     if (!server.isPrimary) return;
     const repositories = [];
-    if (server.cluster_id) {
+    if (server.clusterId) {
         const result = await server.db.execute({
             execute: 'db.object.read', array: 'clusters', organizationId: server.organizationId, host: server.host,
-            filter: { query: documentSelector(server.cluster_id), key: { repositories: 1 }, limit: 1 }
+            filter: { query: documentSelector(server.clusterId), key: { repositories: 1 }, limit: 1 }
         });
         const errors = Array.isArray(result?.error) ? result.error.length : result?.error;
         if (!result || result.success === false || errors || !Array.isArray(result.object)) throw new Error('Unable to read cluster repositories.');

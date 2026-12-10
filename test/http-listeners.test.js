@@ -65,3 +65,51 @@ test('an optional QUIC listener failure does not interrupt HTTP listener readine
     assert.equal(https.listening, true);
     assert.equal(quic.listening, false);
 });
+
+test('standalone worker adds HTTPS on the default dedicated port while retaining shared ports', async () => {
+    const listeners = new Map();
+    const http = {
+        80: new Listener(), 443: new Listener(),
+        createServer(port, secure) {
+            assert.equal(secure, true);
+            const listener = this[port] ||= (listeners.set(port, new Listener()), listeners.get(port));
+            listener.secure = secure;
+            return listener;
+        }
+    };
+    const server = {
+        isWorker: true, isPrimary: true, workerId: 1,
+        config: { get: key => key === 'ports' ? {} : undefined },
+        http
+    };
+
+    await CoCreateServer.startEdgeListeners.call(server);
+    assert.equal(server.workerHttpsPort, 8000);
+    assert.equal(http[80].port, 80);
+    assert.equal(http[443].port, 443);
+    assert.equal(http[8000].port, 8000);
+    assert.equal(http[8000].secure, true);
+});
+
+test('cluster worker uses stable slot port and adds it alongside shared TCP listeners', async () => {
+    const dedicated = new Listener();
+    const http = { createServer(port, secure) {
+        assert.equal(port, 8003);
+        assert.equal(secure, true);
+        dedicated.secure = secure;
+        this[port] = dedicated;
+        return dedicated;
+    } };
+    const shared = new Listener();
+    const server = {
+        isWorker: true, isPrimary: false, workerId: 4,
+        config: { get: key => key === 'ports' ? {} : undefined },
+        http, tcp: { 80: shared },
+        send: async () => {}
+    };
+
+    await CoCreateServer.startEdgeListeners.call(server);
+    assert.equal(shared.port, 80);
+    assert.equal(dedicated.port, 8003);
+    assert.equal(dedicated.secure, true);
+});

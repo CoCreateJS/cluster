@@ -127,13 +127,13 @@ test('Manager sends an authorized provisioning workflow to the platform transpor
 test('Autoscaler cleans only terminating servers in the local cluster and mirrors the delete through Manager', async t => {
     const { manager, parentWrites } = await setup(t);
     const records = [
-        { uuid: 'retired', cluster_id: 'cluster', primary: { status: 'terminating' } },
-        { uuid: 'failed', cluster_id: 'cluster', primary: { status: 'failed' } },
-        { uuid: 'other', cluster_id: 'other', primary: { status: 'terminating' } }
+        { uuid: 'retired', clusterId: 'cluster', primary: { status: 'terminating' } },
+        { uuid: 'failed', clusterId: 'cluster', primary: { status: 'failed' } },
+        { uuid: 'other', clusterId: 'other', primary: { status: 'terminating' } }
     ];
     const localCalls = [];
     const server = {
-        cluster_id: 'cluster', organizationId: 'tenant', host: 'tenant.test', manager,
+        clusterId: 'cluster', organizationId: 'tenant', host: 'tenant.test', manager,
         db: { async execute(payload) {
             localCalls.push(structuredClone(payload));
             assert.equal(payload.organizationId, 'tenant');

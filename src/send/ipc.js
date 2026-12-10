@@ -117,7 +117,7 @@ export function init(server, pendingPromises) {
 
     function deliverLocal(payload, executeLocally) {
         if (!includesTarget(payload.server, server.id) ||
-            !includesTarget(payload.cluster, server.cluster_id) ||
+            !includesTarget(payload.cluster, server.clusterId) ||
             !includesTarget(payload.worker, server.workerId)) return payload;
         const canExecute = executeLocally && payload.execute && (!server.isPrimary || payload.primary !== false);
         if (organizationDelivery(payload)) {
@@ -158,7 +158,7 @@ export function init(server, pendingPromises) {
             if (!fromThisServer) return payload;
             const organizationEligible = !organizationDelivery(payload) ||
                 organizationWorkers.get(payload.organizationId)?.size || payload.organizationId === server.organizationId;
-            const localEligible = organizationEligible && includesTarget(payload.cluster, server.cluster_id) &&
+            const localEligible = organizationEligible && includesTarget(payload.cluster, server.clusterId) &&
                 (!hasRoutingAwareness(payload) || matchingWorkers(server, payload).size);
             const localIds = localEligible ? [server.id] : [];
             const peers = payload.server === '' && localIds.length
@@ -166,7 +166,7 @@ export function init(server, pendingPromises) {
             payload = { ...payload, server: selectDestinations(payload.server, [...localIds, ...peers]) };
         }
         const targetsThisNode = includesTarget(payload.server, server.id) &&
-            includesTarget(payload.cluster, server.cluster_id);
+            includesTarget(payload.cluster, server.clusterId);
         const targetsOtherNodes = payload.server === undefined || (payload.server !== null &&
             (Array.isArray(payload.server) ? payload.server : [payload.server])
                 .some(id => String(id) !== String(server.id)));
@@ -260,7 +260,7 @@ export function init(server, pendingPromises) {
         process.on(method, (organizationId, details = {}) => {
             const payload = { execute: method, organizationId, workerId: details.workerId ?? server.workerId };
             if (server.isPrimary) updateOrganizationWorker(payload);
-            else server.send(payload).catch(error => {
+            else (server.ipcSend || server.send)(payload).catch(error => {
                 console.error(`[@cocreate/cluster] Failed to report ${method}:`, error.message);
             });
         });
@@ -291,7 +291,7 @@ export function init(server, pendingPromises) {
 
     return function send(payload = {}) {
         prepareEnvelope(payload);
-        const origin = Object.entries({ serverId: server.id, workerId: server.workerId, clusterId: server.cluster_id });
+        const origin = Object.entries({ serverId: server.id, workerId: server.workerId, clusterId: server.clusterId });
         const originatedHere = missingId(payload.serverId) || (payload.serverId === server.id &&
             matchesOriginWorker(payload, server.workerId));
         if (originatedHere && origin.every(([field, id]) => missingId(payload[field]) || payload[field] === id)) {

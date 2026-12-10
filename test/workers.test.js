@@ -218,10 +218,23 @@ test('CoCreateServer exposes the managed Map without a runtime totalWorkers prop
     const { CoCreateServer, ClusterManager } = await import('../src/index.js');
     const server = new CoCreateServer();
     assert(server.workers instanceof Workers);
-    assert.notEqual(server.cluster, server.workers);
-    assert.equal(typeof server.cluster.send, 'function');
+    assert.equal(server.cluster, undefined, 'application mesh startup is disabled');
+    assert.equal(typeof server.ipcSend, 'function', 'native lifecycle IPC remains available');
     assert.equal(ClusterManager, Workers);
     assert.equal('totalWorkers' in server, false);
+});
+
+test('CoCreateServer initializes clusterId from the standardized process environment key', async t => {
+    const { CoCreateServer } = await import('../src/index.js');
+    const previous = process.env.clusterId;
+    t.after(() => {
+        if (previous === undefined) delete process.env.clusterId;
+        else process.env.clusterId = previous;
+    });
+    process.env.clusterId = 'cluster-from-env';
+    assert.equal(new CoCreateServer().clusterId, 'cluster-from-env');
+    delete process.env.clusterId;
+    assert.equal(new CoCreateServer().clusterId, null);
 });
 
 test('delete during exit persistence also suppresses the pending crash replacement', async t => {

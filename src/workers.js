@@ -213,11 +213,12 @@ export class Workers extends Map {
         record.isListening = false;
         this.server.state?.evaluatePrimaryFallback?.();
         const stop = () => record.process.kill('SIGTERM');
-        if (typeof this.server.send !== 'function') {
+        const sendControl = this.server.ipcSend || this.server.send;
+        if (typeof sendControl !== 'function') {
             stop();
             return;
         }
-        this.server.send({ execute: 'shutdown', primary: false, worker: workerId, server: this.server.id })
+        sendControl({ execute: 'shutdown', primary: false, worker: workerId, server: this.server.id })
             .catch(stop);
     }
 

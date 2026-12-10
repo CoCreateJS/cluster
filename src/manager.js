@@ -45,7 +45,7 @@ export async function init(server) {
                 console.error('[@cocreate/cluster] Manager request failed; platform notification pending:', {
                     phase, httpStatus, execute: payload?.execute, method: payload?.method,
                     serverId: payload?.[executeKey]?.serverId || payload?.data?.serverId || payload?.object?.serverId || payload?.object?.uuid || server.id,
-                    cluster_id: payload?.data?.cluster_id || server.cluster_id,
+                    clusterId: payload?.data?.clusterId || server.clusterId,
                     error_code: error?.cause?.code || error?.code || error?.name
                 });
                 throw error;

@@ -18,7 +18,7 @@ test('manager sends in platform scope with a trusted managed organization refere
         organizationId: 'untrusted-scope', managedOrganization: 'untrusted-tenant',
         host: 'tenant.test', apiKey: 'payload-key',
         socketId: 'socket-1', clientId: 'client-1', broadcastSender: true,
-        data: { serverId: 'server-1', cluster_id: 'cluster-1', region: 'us-east-1' }
+        data: { serverId: 'server-1', clusterId: 'cluster-1', region: 'us-east-1' }
     };
     const expected = { ...structuredClone(payload), organizationId: 'platform', managedOrganization: 'tenant' };
     delete expected.apiKey;

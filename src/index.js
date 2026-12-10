@@ -19,7 +19,7 @@
 import { on as sharedOn, once as sharedOnce, off as sharedOff, emit as sharedEmit } from '@cocreate/events/core';
 import dgram from 'node:dgram';
 import os from 'node:os';
-import { SocketMesh, IPC } from './send/index.js';
+import { IPC } from './send/index.js';
 import { uuid, getClientInfo, serverQuery } from '@cocreate/utils';
 import getDeployment from './getDeployment.js';
 import Manager from './manager.js';
@@ -102,6 +102,7 @@ export { Workers as ClusterManager } from './workers.js';
 export class CoCreateServer {
     constructor() {
         this.id = process.env.serverId || null;
+        this.clusterId = process.env.clusterId || null;
         this.bindIp = process.env.SERVER_BIND_IP || null;
         this.isInitialized = false;
         if (process.env.SERVER_IS_DNS !== undefined)
@@ -113,13 +114,14 @@ export class CoCreateServer {
 
         // The local worker collection also owns its process lifecycle.
         this.workers = new Workers(this);
-        this.cluster = new SocketMesh(this);
 
         // Directly bind cluster instance properties to parent server instance
         this.isPrimary = this.workers.isPrimary;
         this.isWorker = this.workers.isWorker;
 
-        this.send = IPC.init(this, this.workers.pendingPromises);
+        // Keep native cluster/process IPC for lifecycle control. Application
+        // sends are bound to Socket Server once the worker services are attached.
+        this.ipcSend = IPC.init(this, this.workers.pendingPromises);
     }
 
     async resolveBindIP() {
@@ -150,15 +152,17 @@ export class CoCreateServer {
         await this.dns?.stop?.();
         const tcpListeners = nativeServers(this.tcp);
         const usingTcp = tcpListeners.length > 0;
-        const listeners = [...(usingTcp ? tcpListeners : nativeServers(this.http)), ...nativeServers(this.quic)]
-            .map(([, listener]) => listener)
+        const dedicatedHttps = this.workerHttpsPort === undefined ? [] : nativeServers(this.http)
+            .filter(([port]) => port === this.workerHttpsPort).map(([, listener]) => listener);
+        const listeners = [...(usingTcp ? tcpListeners.map(([, listener]) => listener) : nativeServers(this.http).map(([, listener]) => listener)),
+            ...(usingTcp ? dedicatedHttps : []), ...nativeServers(this.quic).map(([, listener]) => listener)]
             .filter(listener => listener.listening);
         if (!listeners.length) return Promise.resolve();
         const signal = this.state?.shutdownSignal;
         const closed = Promise.all(listeners.map(listener => closeListener(listener, () =>
             this.emit('edgeListenerClosing', { listener }), signal)));
-        if (!usingTcp && this.isWorker && !this.isPrimary && process.connected && this.send) {
-            return closed.then(() => this.send({ execute: 'worker.listening', state: false }));
+        if (!usingTcp && this.isWorker && !this.isPrimary && process.connected && this.ipcSend) {
+            return closed.then(() => this.ipcSend({ execute: 'worker.listening', state: false }));
         }
         return closed;
     }
@@ -181,11 +185,28 @@ export class CoCreateServer {
     }
 
     async startEdgeListeners() {
+        if (this.isWorker && this.http?.createServer) {
+            const ports = this.config.get('ports') || {};
+            const basePort = Number(this.config.get('ports.workerBase') ?? ports.workerBase ?? 8000);
+            const slot = this.isPrimary ? 0 : Number(this.workerId) - 1;
+            const port = basePort + slot;
+            if (!Number.isInteger(basePort) || basePort < 1 || !Number.isInteger(slot) || slot < 0 || port > 65535) {
+                throw new RangeError(`Invalid dedicated worker HTTPS port for worker ${this.workerId}.`);
+            }
+            if ([Number(ports.http ?? 80), Number(ports.https ?? 443)].includes(port)) {
+                throw new Error(`Dedicated worker HTTPS port ${port} collides with a shared HTTP/HTTPS port.`);
+            }
+            this.workerHttpsPort = port;
+            this.http.createServer(port, true);
+        }
         const tcpListeners = nativeServers(this.tcp);
         const usingTcp = tcpListeners.length > 0;
         const registry = usingTcp ? this.tcp : this.http;
         const BIND_IP = process.env.BIND_IP || this.bindIp || '0.0.0.0';
-        const listeners = [...(usingTcp ? tcpListeners : nativeServers(registry)), ...nativeServers(this.quic)]
+        const dedicatedHttps = this.workerHttpsPort === undefined ? [] : nativeServers(this.http)
+            .filter(([port]) => port === this.workerHttpsPort);
+        const listeners = [...(usingTcp ? tcpListeners : nativeServers(registry)),
+            ...(usingTcp ? dedicatedHttps : []), ...nativeServers(this.quic)]
             .filter(([, listener]) => !listener.managedByDns);
         if (!listeners.length && !this.dns) throw new Error('No HTTP or TCP server instances have been created.');
         await this.dns?.start?.();
@@ -210,8 +231,8 @@ export class CoCreateServer {
                 console.error(`[@cocreate/cluster] Optional QUIC listener on ${port} is unavailable:`, error.message);
             }
         }));
-        if (!usingTcp && this.isWorker && !this.isPrimary && process.connected && this.send) {
-            await this.send({ execute: 'worker.listening', state: true });
+        if (!usingTcp && this.isWorker && !this.isPrimary && process.connected && this.ipcSend) {
+            await this.ipcSend({ execute: 'worker.listening', state: true });
         }
         return registry;
     }
@@ -222,6 +243,8 @@ export class CoCreateServer {
         }
 
         this.isInitialized = true;
+
+        if (this.socket) this.send = this.socket.send.bind(this.socket);
 
         const config = await this.config.prompt({
             'organizationId': '',
@@ -239,7 +262,9 @@ export class CoCreateServer {
 
         this.organizationId = this.organizationId || config.organizationId || null;
         this.host = config.host || null;
-        this.cluster_id = this.cluster_id || config.clusterId || null;
+        this.clusterId = this.clusterId || config.clusterId || null;
+        if (this.clusterId) process.env.clusterId = this.clusterId;
+        else delete process.env.clusterId;
 
         // Resolve both process responsibilities before initializing modules or forking.
         this.workers.configureWorkers(this.config.get('workers'));
@@ -280,8 +305,6 @@ export class CoCreateServer {
             console.error('[@cocreate/cluster] Unable to initialize the node organization API key.');
         }
         await Manager.init(this);
-        if (!this.isPrimary) await this.cluster.init(this);
-
         if (this.isPrimary) {
             console.log(`[@cocreate/cluster] [PRIMARY] Orchestrator running with PID: ${process.pid} (Server ID: ${this.id})`);
             const location = await getClientInfo();
@@ -292,8 +315,6 @@ export class CoCreateServer {
                 ...this.deployment,
                 location: { ...persistedServer?.deployment?.location, ...location }
             });
-            await this.cluster.init(this);
-
             // Reset logs array for a fresh logging session on primary startup
             await this.db.execute(this.state.getServerObject({ logs: [] }));
 
@@ -343,6 +364,8 @@ export class CoCreateServer {
             if (!this.state?.isCordon && !this.state?.isCordoned && !this.state?.isDraining && !this.state?.isShuttingDown) {
                 await this.startEdgeListeners();
             }
+
+            if (this.socket) this.send = this.socket.send.bind(this.socket);
 
             // Publish worker active running state object to DB upon creation/startup
             await this.state.save('running');

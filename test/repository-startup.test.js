@@ -101,7 +101,7 @@ test('primary prepares sibling repositories and checkpoints each current branch 
         if (previous[i] === undefined) delete process.env[name]; else process.env[name] = previous[i];
     }));
     const service = await initializeRepositories({
-        isPrimary: true, organizationId: 'platform', cluster_id: 'cluster', projectRoot,
+        isPrimary: true, organizationId: 'platform', clusterId: 'cluster', projectRoot,
         db: { execute: async () => ({ object: [{ repositories }] }) }
     });
     assert.equal(service.repositories.length, 2);

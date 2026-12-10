@@ -22,7 +22,7 @@ test('a real socket response uses server.send once and fans out without socket f
     const http = createServer();
     const peers = [], workers = [];
     const server = new EventEmitter();
-    Object.assign(server, { id: 'node', cluster_id: 'cluster', isPrimary: true, isWorker: true, workerId: 1, http, config: { get() {}, async prompt() {} },
+    Object.assign(server, { id: 'node', clusterId: 'cluster', isPrimary: true, isWorker: true, workerId: 1, http, config: { get() {}, async prompt() {} },
         workers: new Map([[2, { id: 2, process: { isConnected: () => true, send: bytes => {
             const data = decode(bytes, { operators: false });
             workers.push(data);

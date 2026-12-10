@@ -55,6 +55,17 @@ Each Worker runs an identical application stack handling:
 - Database operations
 - Static asset delivery
 
+Shared HTTP and HTTPS ingestion remains on ports `80` and `443` (or the
+configured `ports.http` and `ports.https`). Each worker also listens for HTTPS
+and WSS directly on `ports.workerBase + slot`; `ports.workerBase` defaults to
+`8000`. Worker IDs are one based, so worker ID 1 uses slot 0 / port 8000, ID 2
+uses 8001, and so on. With `workers: 0`, the primary is the worker in slot 0
+and listens on 8000. The listener is created by the existing HTTP/TLS server
+factory and receives the existing Socket upgrade handler. It follows worker
+startup, cordon, drain, restore, shutdown, and replacement lifecycle. Dedicated
+worker ports provide direct addressing only; they do not implement DNS or TCP
+affinity or intercluster communication.
+
 $$
 \text{Primary Process}
 \xrightarrow{\text{Native IPC}}
@@ -105,6 +116,7 @@ not load or initialize them itself.
 | `server.authenticate`, `server.authorize` | Authentication and request authorization |
 | `server.workflow` (`@cocreate/workflow`) | Workflow execution |
 | `server.socket` (`@cocreate/socket`) | Worker WebSocket server |
+| `server.socket.client` (`@cocreate/socket`) | Existing Socket Client used by Socket Server for outbound worker delivery |
 | `server.files` (`@cocreate/file/server`) | Static and uploaded file serving |
 | `server.tls` (`@cocreate/tls`) | TLS and certificate management |
 | `server.autoscaler`, `server.telemetry`, `server.usage` | Scaling, monitoring, and usage services |
@@ -196,7 +208,7 @@ Example API request body:
   "execute": "api.configured-provider",
   "endpoint": "configured-operation",
   "method": "post",
-  "data": { "cluster_id": "cluster-document-id" }
+  "data": { "clusterId": "cluster-document-id" }
 }
 ```
 
@@ -247,10 +259,12 @@ Every server instance extends Node.js `EventEmitter`.
 | `isPrimary` | Indicates Primary process |
 | `isWorker` | Indicates this process runs worker responsibilities; true alongside `isPrimary` when worker count is zero |
 | `workerId` | Worker identifier |
+| `workerHttpsPort` | This worker's direct HTTPS/WSS listener port (`ports.workerBase + slot`; default base 8000) |
 | `workers.size` | Live tracked child-process count |
 | `workers` | ID-keyed `Workers` Map with local lifecycle methods |
 | `state` | Current server state |
-| `send()` | Server-side IPC and mesh message dispatcher |
+| `send()` | Bound to Socket Server for application message distribution |
+| `ipcSend()` | Native process IPC used for worker lifecycle and state communication |
 
 ### Local worker collection
 
@@ -297,35 +311,35 @@ A `servers` record stores its node identity in `uuid`. New nodes use UUIDv7.
 Startup configuration and provisioning use `serverId`, and message envelopes
 carry the same UUID in `serverId` to identify the sender.
 
+Cluster identity is exposed at runtime as `server.clusterId`. Startup reads the
+`clusterId` configuration value or `process.env.clusterId` and passes it to
+workers through their process environment. Standalone servers leave it unset;
+origin and Awareness metadata omit `clusterId` when it is unavailable.
+
 ### Sending
 
-Use `server.send(envelope)` from a primary or a worker. Keep the application
-operation in `execute`, for example `db.object.read`. The same envelope can
-travel through IPC, the peer transport, and local client delivery.
+Use `server.send(envelope)` from a worker process. It is bound to
+`server.socket.send()` and routes application messages using the organization's
+persisted awareness and client records. Keep the operation in `execute`, for
+example `db.object.read`.
 
 | Envelope fields | Routing role |
 | --- | --- |
 | `serverId`, `workerId`, `clusterId` | Origin. `server.send()` fills missing local IDs and preserves existing values. |
 | `server`, `worker`, `cluster` | Destination. See the [targeting matrix](#targeting-matrix--routing-directives) for server and worker selectors. `cluster` accepts an ID or a list of IDs. |
-| `organizationId`, `awareness` | Scope. IPC selects workers currently serving the organization and uses awareness for discovery and existing untargeted CRUD mutation routing. Worker Socket Server applies client awareness and recipient authorization. |
-| `broadcast`, `primary` | Delivery options. For messages outside organization routing, `broadcast` enables worker delivery when no worker is targeted. `primary: false` suppresses execution on the primary. Inter-node forwarding has its own origin and destination checks. |
-| `uuid`, `response` | Request correlation. IPC replies marked `response: true` complete pending requests. |
+| `organizationId`, `awareness` | Scope. Socket Server resolves awareness references and active clients from the organization's DB arrays. |
+| `broadcast` | Delivery option. Selects active organization clients when true. |
+| `uuid`, `response` | Request correlation. Socket Server preserves awaited responses for local and outbound Socket Client delivery. |
 
-A worker sends up to the primary through IPC. The primary can forward a locally
-originated envelope to peers. When a peer envelope reaches `server.send()` on
-the receiving primary, its remote `serverId` keeps it on the local delivery
-path. The primary dispatches to eligible workers. A worker can execute locally
-and call `server.socket.send()` when Socket Server is present.
-
-`server.cluster.send(envelope)` sends directly to peers on the primary. On
-a worker it delegates to `server.send(envelope)`, so ordinary routing applies.
-Give a worker message an organization, server, or cluster scope to make it
-eligible for peer delivery.
-
-Awaiting `server.send()` waits for local delivery and replies from the targeted
-local workers. It returns one envelope, preferring an application error if any
-worker returns one. IPC transport failures reject the promise. Completion does
-not acknowledge processing by remote peers or clients.
+Socket Server delivers to matching active local sockets first. For destinations
+without a local socket, it uses the existing Socket Client attached at
+`server.socket.client`: workers on the same server use `localhost` and their
+dedicated WSS port; remote workers use `${serverId}.${host}` and their dedicated
+WSS port. Socket Client owns connection creation, authentication, reuse,
+reconnection and response handling. Native IPC remains available as
+`server.ipcSend()` for process lifecycle and state communication; it is not the
+application message distribution path. Cluster mesh application send startup
+is disabled while its implementation remains available for later migration.
 
 ### CoSON transport representation
 
@@ -363,7 +377,9 @@ Enable or disable maintenance mode.
 ```javascript
 await server.state.cordon(true);
 
-server.emit("cordon", {
+
+await server.state.execute({
+    execute: "state.cordon",
 	value: true
 });
 
@@ -385,6 +401,30 @@ Worker State policies are loaded wherever `server.isWorker` is true, including a
 ```
 
 `server.isDNS` and `server.isProxy` are optional feature settings, enabled unless explicitly `false`. DNS initialization respects `server.isDNS`; the independent [`@cocreate/tcp`](https://github.com/CoCreateJS/tcp) module respects `server.isProxy` when deciding whether to forward TCP connections. These settings stay separate from dynamic `server.state.isDNS` and `server.state.isProxy`; use `await server.state.dns(true)` or `await server.state.proxy(true)` to change runtime state across the node. Dynamic state is published separately so DNS omits DNS-only and actively proxying nodes from application answers, while TCP forwarding avoids those peers.
+
+### `server.state.execute(payload, options)`
+
+State operations use the standard CoCreate execution envelope. With no
+`server` or `worker` destination, State executes locally. A matching destination
+executes on the current server or worker; a different destination is forwarded
+through `server.send()` and its response is returned.
+
+```js
+await server.state.execute({ execute: "state.cordon", value: true });
+
+const result = await server.state.execute({
+    execute: "state.drain",
+    server: "server-b-id",
+    worker: 2,
+    value: true
+});
+```
+
+Supported operations are `state.cordon`, `state.shed`, `state.drain`,
+`state.dns`, `state.proxy`, `state.restart`, `state.reboot`, and
+`state.shutdown`. The State functions retain their existing operational and
+graceful lifecycle behavior. Legacy process events remain adapters into the
+same State execution lifecycle.
 
 When HTTP/3 is enabled, QUIC listeners in `server.quic` start and stop with
 the TCP edge listeners. The HTTP/3 provider owns its UDP socket; the matching
@@ -467,19 +507,19 @@ Gracefully powers off the machine after draining connections.
 
 ---
 
-## IPC Transport Engine
+## Native IPC and Socket message routing
 
-The IPC subsystem synchronizes Primary and Worker processes and routes messages
-to peer servers through the server mesh. `server.send()` is the server-side
-transport. A browser does not call this function directly: it calls
-`CoCreate.socket.send()` with the same envelope, and the receiving socket server
-passes that envelope into `server.send()` when server routing is required.
+Native IPC synchronizes Primary and Worker processes for lifecycle and state
+messages. Application envelopes use Socket Server's `server.send()` path and
+the existing Socket Client for worker destinations. The Cluster mesh and
+application IPC send binding are disabled during this migration; both
+implementations remain in `src/send/` for later migration.
 
 Browser to server/worker:
 
 ```javascript
 await CoCreate.socket.send({
-	execute: "cordon",
+	execute: "state.cordon",
 	server: "server_b_id",
 	worker: 2,
 	value: true
@@ -492,8 +532,8 @@ The message follows this path:
 CoCreate.socket.send(data)
     -> socket server
     -> server.send(data)
-    -> Primary IPC / server mesh
-    -> targeted worker event
+    -> DB destination lookup
+    -> local Socket Server or outbound Socket Client
 ```
 
 Inside a server process, use `server.send()` directly.
@@ -514,7 +554,7 @@ Target worker:
 
 ```javascript
 server.send({
-	execute: "restart",
+	execute: "state.restart",
 	worker: 2
 });
 ```
@@ -523,7 +563,7 @@ Multiple workers:
 
 ```javascript
 server.send({
-	execute: "drain",
+	execute: "state.drain",
 	worker: [1, 3]
 });
 ```
@@ -533,7 +573,7 @@ Worker control messages use the same envelope:
 ```javascript
 // Allow or prevent new traffic on one worker.
 server.send({
-	execute: "cordon",
+	execute: "state.cordon",
 	server: "server_b_id",
 	worker: 2,
 	value: true
@@ -541,7 +581,7 @@ server.send({
 
 // Drain a worker's active connections and cordon it.
 server.send({
-	execute: "drain",
+	execute: "state.drain",
 	server: "server_b_id",
 	worker: 2,
 	value: true
@@ -549,7 +589,7 @@ server.send({
 
 // Shed selected organizations from a worker.
 server.send({
-	execute: "shed",
+	execute: "state.shed",
 	server: "server_b_id",
 	worker: 2,
 	organizations: ["org_abc123"]
@@ -557,7 +597,7 @@ server.send({
 
 // Stop shedding and allow the worker to accept traffic again.
 server.send({
-	execute: "shed",
+	execute: "state.shed",
 	server: "server_b_id",
 	worker: 2,
 	organizations: false
@@ -568,19 +608,19 @@ Primary process and host lifecycle controls target `primary: true`:
 
 ```javascript
 server.send({
-	execute: "restart",
+	execute: "state.restart",
 	server: "server_b_id",
 	primary: true
 });
 
 server.send({
-	execute: "reboot",
+	execute: "state.reboot",
 	server: "server_b_id",
 	primary: true
 });
 
 server.send({
-	execute: "shutdown",
+	execute: "state.shutdown",
 	server: "server_b_id",
 	primary: true
 });
@@ -594,27 +634,20 @@ Broadcasting is opt-in: set `broadcast: true` only when a message should reach
 all eligible targets. An explicit `worker` target takes precedence over
 broadcast worker selection.
 
-Messages carrying `organizationId` are routed only to workers currently serving
-that organization and through mesh sockets connected on that organization's URL
-path. The field is a routing scope, not a request to broadcast. IPC owns the local
-organization-to-worker map. The originating `workerId` and `serverId` are retained
-as lifecycle metadata so messages can be routed without duplicate execution.
+Messages carrying `organizationId` use the organization's persisted awareness
+and client records for Socket Server destination discovery. The field is a
+routing scope, not a request to broadcast. `server.send()` is the Socket Server
+send method; native IPC is available as `server.ipcSend()` for process lifecycle
+and state messages.
 
 ---
 
 ## Distributed Cluster Orchestration
 
-Cluster runs its [inter-server Socket mesh](./src/send/socket/README.md) on the primary.
-
-```javascript
-server.cluster.send({
-	execute: "mesh.custom_command",
-	server: "server_b_id",
-	data: {
-		key: "value"
-	}
-});
-```
+Cluster's application Socket mesh startup is disabled during this migration.
+Its implementation remains in `src/send/socket/` for later migration. Application
+messages use Socket Server destination discovery and the existing Socket Client;
+native IPC remains enabled for process management and state communication.
 
 ---
 
@@ -633,18 +666,17 @@ Workers also accept their existing numeric IDs.
 | `"$expression"` | Await the expression and use the first returned ID. |
 | `["$expression", "uuid"]` | Combine returned IDs and explicit IDs, removing duplicates. |
 
-Discovery uses supplied awareness references within the organization. With no
-usable references, it uses the existing scoped inventories. A matching local
-server comes first, followed by connected peers. Each selected server resolves
-worker discovery against its own eligible workers. Discovery with no matches
-delivers to zero destinations of that type. Explicit IDs and IDs returned by
-expressions bypass awareness discovery for that selector. Organization scope
-and client authorization still apply.
+Destination records come from the organization's active `clients` array;
+awareness references are resolved through its `awareness` array and intersected
+with those records. Empty selectors discover eligible records; explicit IDs,
+lists and expressions filter the same inventory. Local sockets use the direct
+Socket Server path, and other worker endpoints use Socket Client. Organization
+scope and recipient authorization still apply.
 
 Trusted server code can use destination expressions with the same evaluator and
 payload context as expression based event matching. The HTTP transport rejects
-caller supplied destination expressions. The originating coordinator
-awaits expressions before delivery, so a peer receives the resulting IDs. For
+caller supplied destination expressions. Socket Server evaluates trusted
+expressions before delivery. For
 example, `{ server: "$payload.destination", worker: [] }` selects one server
 and discovers its eligible workers. The origin fields `serverId` and `workerId`
 continue to identify the sender.

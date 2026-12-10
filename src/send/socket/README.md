@@ -1,5 +1,11 @@
 # Cluster Socket mesh
 
+> Runtime note: this mesh's application send initialization is currently
+> disabled. Native IPC remains active for process lifecycle and state. Application
+> messages use Socket Server destination resolution and its attached Socket
+> Client; this document describes the preserved mesh implementation for later
+> migration.
+
 Cluster uses this mesh for inter-server delivery. The primary owns its
 dedicated HTTPS listener and peer connections. Workers use the same
 `server.send(envelope)` IPC entry point.

@@ -65,7 +65,7 @@ export class SocketMeshOutbound {
         client.clientInfo = {
             ...this.client.clientInfo,
             meshServerId: this.server.id,
-            meshClusterId: this.server.cluster_id,
+            meshClusterId: this.server.clusterId,
             meshSecret: this.experiment.secret
         };
         client.create = options => {

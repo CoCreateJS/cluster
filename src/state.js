@@ -20,6 +20,7 @@ import Http from 'node:http';
 import Https from 'node:https';
 import { exec } from 'node:child_process';
 import { dotNotationToObject, serverQuery } from '@cocreate/utils';
+import { matchesDestination } from './send/destinations.js';
 
 let server = null;
 let fallbackServers = new Map();
@@ -175,8 +176,10 @@ async function applyTelemetryState(data = {}) {
             const value = telemetryMetric(data, rule.metric).min;
             return Number.isFinite(value) && value <= rule.off;
         });
-        if (!server.state.isCordon && cordonOn) await cordon(true, true);
-        else if (server.state.isCordon && cordonOff) await cordon(false, true);
+        if (!server.state.isCordon && cordonOn)
+            await executeState({ execute: 'state.cordon', value: true }, { internalCall: true });
+        else if (server.state.isCordon && cordonOff)
+            await executeState({ execute: 'state.cordon', value: false }, { internalCall: true });
     }
 
     const proxyPolicies = configuredPolicies(stateConfig.proxy);
@@ -190,8 +193,8 @@ async function applyTelemetryState(data = {}) {
             const value = telemetryMetric(data, rule.metric).min;
             return Number.isFinite(value) && value <= rule.off;
         });
-        if (!server.state.isDNS && dnsOn) await dns(true);
-        else if (server.state.isDNS && dnsOff) await dns(false);
+        if (!server.state.isDNS && dnsOn) await executeState({ execute: 'state.dns', value: true });
+        else if (server.state.isDNS && dnsOff) await executeState({ execute: 'state.dns', value: false });
     }
 
     if (server.isProxy !== false) {
@@ -203,8 +206,8 @@ async function applyTelemetryState(data = {}) {
             const value = telemetryMetric(data, rule.metric).min;
             return Number.isFinite(value) && value <= rule.off;
         });
-        if (!server.state.isProxy && proxyOn) await proxy(true);
-        else if (server.state.isProxy && proxyOff) await proxy(false);
+        if (!server.state.isProxy && proxyOn) await executeState({ execute: 'state.proxy', value: true });
+        else if (server.state.isProxy && proxyOff) await executeState({ execute: 'state.proxy', value: false });
     }
 }
 
@@ -232,6 +235,46 @@ function setupSignalHandlers() {
             await shutdownWorker('PRIMARY_SHUTDOWN');
         });
     }
+}
+
+const stateOperations = new Set(['cordon', 'shed', 'drain', 'dns', 'proxy', 'restart', 'reboot', 'shutdown']);
+
+async function executeState(payload = {}, options = {}) {
+    const [moduleName, operation] = String(payload.execute || '').split('.');
+    if (moduleName !== 'state' || !stateOperations.has(operation))
+        throw new Error(`Unknown State operation: ${payload.execute}`);
+
+    const targetsCurrentContext = matchesDestination(payload.server, server.id) &&
+        matchesDestination(payload.worker, server.workerId);
+    if (!targetsCurrentContext) {
+        if (typeof server.send === 'function') return server.send(payload);
+
+        // The primary has no application Socket Server. Preserve its native
+        // IPC path for controls addressed to one of its own worker processes.
+        const targetsLocalWorker = matchesDestination(payload.server, server.id) &&
+            payload.worker !== undefined && !matchesDestination(payload.worker, server.workerId);
+        if (server.isPrimary && targetsLocalWorker && typeof server.ipcSend === 'function') {
+            return server.ipcSend({ ...payload, execute: operation });
+        }
+        throw new Error(`State destination is remote and server.send is unavailable: ${payload.execute}`);
+    }
+
+    const internalCall = options.internalCall === true;
+    switch (operation) {
+        case 'cordon': return cordon(payload, internalCall);
+        case 'shed': return shed(payload, internalCall);
+        case 'drain': return drain(payload, internalCall);
+        case 'dns': return dns(payload, internalCall);
+        case 'proxy': return proxy(payload, internalCall);
+        case 'restart': return restart(payload, true);
+        case 'reboot': return reboot(payload, true);
+        case 'shutdown':
+            return server.isPrimary ? shutdown(payload, true) : shutdownWorker('STATE_SHUTDOWN');
+    }
+}
+
+function bindLegacyStateEvent(event, options = {}) {
+    server.on(event, payload => executeState({ ...payload, execute: `state.${event}` }, options));
 }
 
 /**
@@ -424,8 +467,8 @@ export async function cordon(value = true, internalCall = false) {
         } else {
             await server.restoreEdgeListeners();
         }
-        if (!server.isPrimary && server.send) {
-            server.send({ execute: 'worker_state_change', isCordoned: isCordon });
+        if (!server.isPrimary && (server.ipcSend || server.send)) {
+            (server.ipcSend || server.send)({ execute: 'worker_state_change', isCordoned: isCordon });
         }
     }
     if (server.isPrimary) evaluatePrimaryFallback();
@@ -481,8 +524,8 @@ export async function shed(arg, internalCall = false) {
         await cordon(false, true);
     }
 
-    if (server.isWorker && !server.isPrimary && server.send) {
-        server.send({ execute: 'worker_state_change', isShedding: server?.state?.isShedding });
+    if (server.isWorker && !server.isPrimary && (server.ipcSend || server.send)) {
+        (server.ipcSend || server.send)({ execute: 'worker_state_change', isShedding: server?.state?.isShedding });
     }
 
     if (server.isPrimary && !internalCall) {
@@ -524,8 +567,8 @@ export async function drain(value = true, internalCall = false) {
         await cordon(false, true);
     }
 
-    if (server.isWorker && !server.isPrimary && server.send) {
-        server.send({ execute: 'worker_state_change', isDraining: server?.state?.isDraining });
+    if (server.isWorker && !server.isPrimary && (server.ipcSend || server.send)) {
+        (server.ipcSend || server.send)({ execute: 'worker_state_change', isDraining: server?.state?.isDraining });
     }
 
     if (server.isPrimary && !internalCall) {
@@ -544,8 +587,8 @@ export async function proxy(value = true, internalCall = false) {
     if (isProxy && server?.isProxy === false) return;
     if (!server?.state || server.state.isProxy === isProxy) return;
     server.state.isProxy = isProxy;
-    if (!internalCall && server.send) {
-        await server.send({ execute: 'proxy', value: isProxy, broadcast: true });
+    if (!internalCall && (server.ipcSend || server.send)) {
+        await (server.ipcSend || server.send)({ execute: 'proxy', value: isProxy, broadcast: true });
     }
     // The primary publishes dynamic state separately from configuration after
     // worker telemetry has propagated through the normal IPC event.
@@ -560,8 +603,8 @@ export async function dns(value = true, internalCall = false) {
     if (isDNS && server?.isDNS === false) return;
     if (!server?.state || server.state.isDNS === isDNS) return;
     server.state.isDNS = isDNS;
-    if (!internalCall && server.send) {
-        await server.send({ execute: 'dns', value: isDNS, broadcast: true });
+    if (!internalCall && (server.ipcSend || server.send)) {
+        await (server.ipcSend || server.send)({ execute: 'dns', value: isDNS, broadcast: true });
     }
     if (server.isPrimary) await save();
 }
@@ -576,7 +619,7 @@ export async function restart(payload = {}, fromEvent = false) {
     if (!fromEvent) {
         const sendPayload = (payload && typeof payload === 'object') ? payload : {};
         sendPayload.execute = 'restart';
-        if (server.send) server.send(sendPayload);
+        if (server.ipcSend || server.send) (server.ipcSend || server.send)(sendPayload);
         return;
     }
 
@@ -605,7 +648,7 @@ export function reboot(payload = {}, fromEvent = false) {
         const sendPayload = (payload && typeof payload === 'object') ? payload : {};
         sendPayload.execute = 'reboot';
         if (!server.isPrimary) sendPayload.primary = true;
-        if (server.send) server.send(sendPayload);
+        if (server.ipcSend || server.send) (server.ipcSend || server.send)(sendPayload);
         return;
     }
 
@@ -641,7 +684,7 @@ export function shutdown(payload = {}, fromEvent = false) {
         const sendPayload = (payload && typeof payload === 'object') ? payload : {};
         sendPayload.execute = 'shutdown';
         if (!server.isPrimary) sendPayload.primary = true;
-        if (server.send) server.send(sendPayload);
+        if (server.ipcSend || server.send) (server.ipcSend || server.send)(sendPayload);
         return;
     }
 
@@ -743,9 +786,9 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
     }
 
     // Step 4: Command worker processes to shut down
-    if (server.send) {
+    if (server.ipcSend || server.send) {
         try {
-            await server.send({ execute: 'shutdown', broadcast: true });
+        await (server.ipcSend || server.send)({ execute: 'shutdown', broadcast: true });
         } catch (error) {
             console.error('[@cocreate/cluster] Failed to dispatch worker shutdown:', error.message);
         }
@@ -847,11 +890,12 @@ export async function init(serverInstance) {
     await loadStateConfig();
     setupSignalHandlers();
 
-    server.on('cordon', payload => cordon(payload));
-    server.on('shed', payload => shed(payload));
-    server.on('drain', payload => drain(payload));
-    server.on('proxy', payload => proxy(payload, true));
-    server.on('dns', payload => dns(payload, true));
+    for (const operation of ['cordon', 'shed', 'drain']) bindLegacyStateEvent(operation);
+    for (const operation of ['proxy', 'dns', 'restart']) bindLegacyStateEvent(operation, { internalCall: true });
+    if (server.isPrimary) {
+        bindLegacyStateEvent('reboot', { internalCall: true });
+        bindLegacyStateEvent('shutdown', { internalCall: true });
+    }
     if (server.isWorker) {
         server.on('telemetry', payload => {
             applyTelemetryState(payload?.data || payload).catch(error => {
@@ -859,12 +903,7 @@ export async function init(serverInstance) {
             });
         });
     }
-    server.on('restart', payload => restart(payload, true));
     server.on('worker.listening', handleWorkerListening);
-    if (server.isPrimary) {
-        server.on('reboot', payload => reboot(payload, true));
-        server.on('shutdown', payload => shutdown(payload, true));
-    }
 
     return {
         config: stateConfig,
@@ -878,6 +917,7 @@ export async function init(serverInstance) {
         isDNS: false,
         isProxy: false,
         sheddingOrgs: new Set(),
+        execute: executeState,
         getServerObject,
         save,
         cordon,

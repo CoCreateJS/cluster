@@ -26,7 +26,7 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
     const scope = { organizationId: server.organizationId, host: server.host };
     const send = request => server.db.execute({ ...request, ...scope });
     const readEntry = async () => {
-        const response = await send({ execute: 'db.object.read', array: 'clusters', filter: { query: { uuid: server.cluster_id }, key: { repositories: 1 }, limit: 1 } });
+        const response = await send({ execute: 'db.object.read', array: 'clusters', filter: { query: { uuid: server.clusterId }, key: { repositories: 1 }, limit: 1 } });
         if (failed(response) || !Array.isArray(response.object?.[0]?.repositories)) throw new Error('Unable to read initial repository publication state.');
         const entries = response.object[0].repositories;
         const index = entries.findIndex(item => item.url === entry.url);
@@ -36,11 +36,11 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
     const current = await readEntry();
     if (current.entry.initialUpload?.enabled !== true || current.entry.initialUpload.completed === true) return { skipped: true };
     signal?.throwIfAborted();
-    const id = createHash('sha256').update(`${server.cluster_id}\0${entry.url}`).digest('hex').slice(0, 24);
+    const id = createHash('sha256').update(`${server.clusterId}\0${entry.url}`).digest('hex').slice(0, 24);
     let claim;
     try {
         claim = await send({ execute: 'db.object.create', array: 'repository_upload_reservations', object: {
-            _id: id, cluster_id: server.cluster_id, repository_url: entry.url,
+            _id: id, clusterId: server.clusterId, repository_url: entry.url,
             serverId: server.id, started_at: new Date().toISOString()
         } });
     } catch { claim = null; }
@@ -66,7 +66,7 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
         uploaded = true;
         const { index } = await readEntry();
         const patch = {
-            ...documentSelector(server.cluster_id),
+            ...documentSelector(server.clusterId),
             [`repositories.${index}.initialUpload.completed`]: true,
             [`repositories.${index}.initialUpload.completedAt`]: new Date().toISOString()
         };

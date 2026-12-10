@@ -63,7 +63,7 @@ test.beforeEach(t => {
 test('targeted shutdown reaches the remote mesh without shutting down the issuing primary', async t => {
     const forwarded = [], events = [];
     const server = {
-        id: 'issuing-server', cluster_id: 'cluster-1', isPrimary: true,
+        id: 'issuing-server', clusterId: 'cluster-1', isPrimary: true,
         workers: new Map(),
         cluster: { send: payload => forwarded.push({ ...payload }) },
         emit: (...args) => events.push(args)
@@ -78,7 +78,7 @@ test('targeted shutdown reaches the remote mesh without shutting down the issuin
 test('targeted shutdown executes on the target primary', async t => {
     const events = [];
     const server = {
-        id: 'target-server', cluster_id: 'cluster-1', isPrimary: true,
+        id: 'target-server', clusterId: 'cluster-1', isPrimary: true,
         workers: new Map(), emit: (...args) => events.push(args)
     };
     const send = initIPC(server, new Map());
@@ -243,7 +243,7 @@ test('unexpected worker exit rejects and removes outstanding IPC requests', asyn
 test('worker shutdown waits for pending IPC responses and clears timed-out correlation', async t => {
     const pending = new Map();
     const server = {
-        id: 'worker-node', workerId: 1, cluster_id: 'cluster-1', isPrimary: false, isWorker: true,
+        id: 'worker-node', workerId: 1, clusterId: 'cluster-1', isPrimary: false, isWorker: true,
         emitAsync: async (_method, payload) => payload,
         emit() {},
         workers: { pendingPromises: pending }
@@ -542,7 +542,7 @@ test('send starts local, worker and cluster delivery independently and awaits lo
     let finishLocal;
     const localCompletion = new Promise(resolve => { finishLocal = resolve; });
     const server = {
-        id: 'node', cluster_id: 'cluster', isPrimary: true, isWorker: true, workerId: 1,
+        id: 'node', clusterId: 'cluster', isPrimary: true, isWorker: true, workerId: 1,
         workers: new Map([[1, createWorker(1, received)], [2, createWorker(2, received)]]),
         organizationWorkers: new Map([['org', new Set([1, 2])]]),
         socket: { send: data => { local.push(data); return localCompletion; } },
@@ -571,7 +571,7 @@ test('send starts local, worker and cluster delivery independently and awaits lo
 
 test('destination server, cluster and worker filters apply before local client delivery', async () => {
     const local = [], received = [];
-    const server = { id: 'node', cluster_id: 'cluster', isPrimary: true, isWorker: true, workerId: 1,
+    const server = { id: 'node', clusterId: 'cluster', isPrimary: true, isWorker: true, workerId: 1,
         workers: new Map([[2, createWorker(2, received)]]),
         organizationWorkers: new Map([['org', new Set([2])]]),
         socket: { send: data => local.push(data) }, cluster: { send() {} }, emit() {} };
@@ -714,7 +714,7 @@ test('request correlation uses native worker IDs while presence uses the logical
 
 test('a local send fills empty origin fields without changing destination fields', async () => {
     const forwarded = [];
-    const server = { id: 'node', workerId: 1, cluster_id: 'origin-cluster', isPrimary: true, isWorker: true,
+    const server = { id: 'node', workerId: 1, clusterId: 'origin-cluster', isPrimary: true, isWorker: true,
         workers: new Map(), cluster: { send: payload => forwarded.push(payload) }, emit() {} };
     const payload = { execute: 'db.object.read', organizationId: 'org', uuid: 'existing-uuid',
         serverId: '', workerId: null, clusterId: '',
@@ -736,7 +736,7 @@ test('unknown cluster context stays absent and a known local origin can fill its
     const initial = await send({ execute: 'example.local', serverId: 'node', workerId: 1 });
     assert.equal(initial.workerId, 1);
     assert.equal('clusterId' in initial, false);
-    server.cluster_id = 'known-cluster';
+    server.clusterId = 'known-cluster';
     const existing = await send({ execute: 'example.local', serverId: 'node', workerId: 1, clusterId: 'known-cluster' });
     assert.equal(existing.serverId, 'node');
     assert.equal(existing.workerId, 1);
@@ -753,7 +753,7 @@ for (const origin of [
     { serverId: 'node', workerId: 0 }
 ]) {
     test(`relayed origin remains unchanged: ${JSON.stringify(origin)}`, async () => {
-        const server = { id: 'node', workerId: 1, cluster_id: 'local-cluster', isPrimary: true,
+        const server = { id: 'node', workerId: 1, clusterId: 'local-cluster', isPrimary: true,
             workers: new Map(), emit() {} };
         const payload = { execute: 'db.object.read', organizationId: 'org', ...origin };
         await initIPC(server, new Map())(payload);
@@ -765,7 +765,7 @@ for (const origin of [
 }
 
 test('receiving IPC traffic does not stamp the receiving node or worker as its origin', async () => {
-    const server = { id: 'relay-node', workerId: 1, cluster_id: 'relay-cluster', isPrimary: true,
+    const server = { id: 'relay-node', workerId: 1, clusterId: 'relay-cluster', isPrimary: true,
         workers: new Map(), emit() {} };
     initIPC(server, new Map());
     const source = createWorker(7, []);

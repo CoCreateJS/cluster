@@ -40,7 +40,7 @@ test('Socket mesh publishes and receives original envelopes, with awareness and 
         const received = [];
         const client = Object.assign(Object.create(SocketClient), { clientId });
         const server = Object.assign(new EventEmitter(), {
-            id, ip, host: ip, isPrimary: true, organizationId: platform, cluster_id: 'test-cluster',
+            id, ip, host: ip, isPrimary: true, organizationId: platform, clusterId: 'test-cluster',
             config: { get() {}, prompt() {} },
             state: { getServerObject: data => ({
                 execute: 'db.object.update', array: 'servers', object: { uuid: id, ...data }

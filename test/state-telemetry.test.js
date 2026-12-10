@@ -34,7 +34,7 @@ test('worker State applies configured proxy and cordon thresholds from local tel
         id: 'server-1',
         organizationId: 'org-1',
         host: 'server.example',
-        cluster_id: 'cluster-1',
+        clusterId: 'cluster-1',
         db, config,
         send: () => {},
         closeEdgeListeners: () => {},

@@ -29,7 +29,7 @@ test('real workers reply consistently with async results, errors and ignored ret
         import IPC from ${JSON.stringify(new URL('../src/send/ipc.js', import.meta.url).href)};
         import { encode } from ${JSON.stringify(new URL('../../coson/src/index.js', import.meta.url).href)};
         const server = new EventEmitter();
-        Object.assign(server, { id: 'node', cluster_id: 'origin-cluster', isPrimary: false, isWorker: true, workerId: cluster.worker.id });
+        Object.assign(server, { id: 'node', clusterId: 'origin-cluster', isPrimary: false, isWorker: true, workerId: cluster.worker.id });
         ${eventAPI}
         const pending = new Map();
         server.send = IPC.init(server, pending);
@@ -67,7 +67,7 @@ test('real workers reply consistently with async results, errors and ignored ret
     });
     await Promise.all(children.map(async worker => fromFrame((await once(worker, 'message'))[0])));
     const server = new EventEmitter();
-    Object.assign(server, { id: 'node', cluster_id: 'origin-cluster', isPrimary: true, workers: new Map(children.map(worker => [worker.id, worker])),
+    Object.assign(server, { id: 'node', clusterId: 'origin-cluster', isPrimary: true, workers: new Map(children.map(worker => [worker.id, worker])),
         cluster: { send() { assert.fail('This test only uses IPC'); } } });
     const pending = new Map();
     server.emitAsync = async (event, payload) => {

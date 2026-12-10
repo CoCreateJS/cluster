@@ -22,11 +22,11 @@ async function setup(t, { minimum = 0, enabled = true, workers = 1, telemetry = 
             for (const listener of cluster.listeners(event)) if (!listeners.includes(listener)) cluster.removeListener(event, listener);
         }
     });
-    const record = { uuid: 'node', cluster_id: 'cluster', primary: { status: 'running' },
+    const record = { uuid: 'node', clusterId: 'cluster', primary: { status: 'running' },
         deployment: { cloud: 'cloud', dns: [], id: 'vm', region: 'us-east-1', vCPU: 2, memoryGb: 2 } };
     const calls = [];
     const server = Object.assign(new EventEmitter(), {
-        id: 'node', organizationId: 'tenant', host: 'tenant.test', cluster_id: 'cluster',
+        id: 'node', organizationId: 'tenant', host: 'tenant.test', clusterId: 'cluster',
         isPrimary: true, isWorker: true, workers: new Map(),
         config: { get() {}, async query() {}, init() { return this; } },
         workflow: { execute: async request => { calls.push(['terminate', request]); return { success: true }; } },
