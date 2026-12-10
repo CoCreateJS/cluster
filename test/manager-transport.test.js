@@ -16,12 +16,12 @@ test('manager sends in platform scope with a trusted managed organization refere
     const payload = {
         execute: 'api.platform-cloud.create-instance',
         organizationId: 'untrusted-scope', managedOrganization: 'untrusted-tenant',
-        host: 'tenant.test', apikey: 'payload-key',
+        host: 'tenant.test', apiKey: 'payload-key',
         socketId: 'socket-1', clientId: 'client-1', broadcastSender: true,
         data: { serverId: 'server-1', cluster_id: 'cluster-1', region: 'us-east-1' }
     };
     const expected = { ...structuredClone(payload), organizationId: 'platform', managedOrganization: 'tenant' };
-    delete expected.apikey;
+    delete expected.apiKey;
     const response = { ...payload, data: { id: 'vm-1' } };
     t.mock.method(globalThis, 'fetch', async (url, options) => {
         assert.equal(url, 'https://platform.test');

@@ -41,6 +41,10 @@ test('real workers reply consistently with async results, errors and ignored ret
         server.on('example.fail', () => { throw new Error('expected operation error'); });
         server.on('example.sideEffect', payload => ({ ...payload, result: ++effects }));
         server.on('example.preserve', payload => ({ ...payload, result: payload.value }));
+        server.on('shutdown', async () => {
+            await new Promise(resolve => setTimeout(resolve, 10));
+            process.exit(0);
+        });
         process.send(encode({ ready: true }, { operators: false }));
     `);
     cluster.setupPrimary({ exec: filename, execArgv: [], serialization: 'advanced' });
@@ -122,4 +126,10 @@ test('real workers reply consistently with async results, errors and ignored ret
     assert.equal(broadcast.result, 6);
     assert.equal(replies.size, 2, 'Await waits for both local worker replies');
     assert.equal(pending.size, 0);
+
+    const shutdown = await server.send({ execute: 'shutdown', primary: false, broadcast: true });
+    assert.equal(shutdown.accepted, true, 'shutdown response acknowledges acceptance before worker exit');
+    assert.equal(pending.size, 0);
+    await Promise.all(children.map(worker => once(worker, 'exit')));
+    assert.equal(pending.size, 0, 'expected worker exit leaves no pending shutdown request');
 });

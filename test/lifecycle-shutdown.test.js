@@ -131,6 +131,35 @@ test('failed primary checkpoint still completes shutdown', async t => {
     assert.equal(order.at(-1), 'exit');
 });
 
+test('edge listener drain waits for native close callbacks', async () => {
+    const { CoCreateServer } = await import('../src/index.js');
+    const server = new CoCreateServer();
+    server.isWorker = true;
+    const order = [];
+    const shutdownSignal = new AbortController().signal;
+    const listener = {
+        listening: true,
+        listen() {},
+        close(callback, options) {
+            assert.equal(options.signal, shutdownSignal);
+            order.push('close-start');
+            setTimeout(() => {
+                this.listening = false;
+                order.push('close-finish');
+                callback();
+            }, 10);
+            return this;
+        }
+    };
+    server.tcp = { 443: listener };
+    server.quic = {};
+    server.state = { shutdownSignal };
+
+    await server.closeEdgeListeners();
+
+    assert.deepEqual(order, ['close-start', 'close-finish']);
+});
+
 
 test('the primary can recover its own Mesh failure without deleting missed-message evidence', async t => {
     const { server } = await setup(t);

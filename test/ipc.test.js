@@ -219,6 +219,55 @@ test('broadcastSender false still returns the completed worker envelope', async 
     assert.equal(received.length, 1);
 });
 
+test('unexpected worker exit rejects and removes outstanding IPC requests', async () => {
+    const pendingPromises = new Map();
+    const worker = {
+        id: 17,
+        process: { id: 17, isConnected: () => true, send() {} }
+    };
+    const server = {
+        id: 'server-1', isPrimary: true,
+        workers: new Map([[17, worker]]),
+        emit() {}
+    };
+    const send = initIPC(server, pendingPromises);
+    const response = send({ execute: 'example.pending', primary: false, worker: 17 });
+    assert.equal(pendingPromises.size, 1);
+
+    cluster.emit('exit', worker);
+
+    await assert.rejects(response, /Worker 17 exited before replying/);
+    assert.equal(pendingPromises.size, 0);
+});
+
+test('worker shutdown waits for pending IPC responses and clears timed-out correlation', async t => {
+    const pending = new Map();
+    const server = {
+        id: 'worker-node', workerId: 1, cluster_id: 'cluster-1', isPrimary: false, isWorker: true,
+        emitAsync: async (_method, payload) => payload,
+        emit() {},
+        workers: { pendingPromises: pending }
+    };
+    const send = initIPC(server, pending);
+    let autoReply = true;
+    t.mock.method(process, 'send', bytes => {
+        if (!autoReply) return;
+        const payload = fromFrame(bytes);
+        setImmediate(() => process.emit('message', toFrame({ ...payload, response: true })));
+    });
+    const response = send({ execute: 'example.pending' });
+    assert.equal(pending.size, 1);
+    assert.equal(await server.flushIpc(1000), true);
+    assert.equal((await response).response, true);
+    assert.equal(pending.size, 0);
+
+    autoReply = false;
+    const timedOut = send({ execute: 'example.stalled' }).catch(error => error);
+    assert.equal(await server.flushIpc(10), false);
+    assert.match((await timedOut).message, /did not settle/);
+    assert.equal(pending.size, 0);
+});
+
 test('worker-to-worker IPC forwarding preserves prepared operators and binary attachments', async t => {
     const received = [];
     const source = createWorker(1, received);

@@ -44,13 +44,16 @@ export function runShutdownHandlers(reason) {
     const handlers = [...(server.shutdownHandlers || [])];
     if (!handlers.length) return Promise.resolve();
     const controller = new AbortController();
+    if (server.state) server.state.shutdownSignal = controller.signal;
     const timeoutMs = Math.max(1, Number(stateConfig.shutdownHandlersTimeoutMs) || 10000);
+    const totalTimeoutMs = Math.max(timeoutMs, Number(stateConfig.shutdownTimeoutMs) || 15000);
     let timer;
-    const deadline = new Promise((_, reject) => {
+    let cleanupTimer;
+    const deadline = new Promise(resolve => {
         timer = setTimeout(() => {
             const error = new Error('Service shutdown deadline exceeded.');
             controller.abort(error);
-            reject(error);
+            resolve(false);
         }, timeoutMs);
     });
     const hooks = Promise.allSettled(handlers.map(handler => {
@@ -62,9 +65,28 @@ export function runShutdownHandlers(reason) {
                 console.error('[@cocreate/cluster] Service shutdown handler failed:', result.reason?.message || 'Unknown error');
         }
     });
-    const pending = Promise.race([hooks, deadline]).catch(error => {
-        console.error('[@cocreate/cluster] Service shutdown handler failed:', error.message);
-    }).finally(() => clearTimeout(timer));
+    const pending = (async () => {
+        const completed = await Promise.race([hooks.then(() => true), deadline]);
+        if (!completed) {
+            const cleanupTimeoutMs = totalTimeoutMs - timeoutMs;
+            if (cleanupTimeoutMs > 0) {
+                const cleaned = await Promise.race([
+                    hooks.then(() => true),
+                    new Promise(resolve => {
+                        cleanupTimer = setTimeout(() => resolve(false), cleanupTimeoutMs);
+                    })
+                ]);
+                if (!cleaned)
+                    console.error('[@cocreate/cluster] Service shutdown cleanup exceeded the total shutdown deadline.');
+            } else {
+                console.error('[@cocreate/cluster] Service shutdown cleanup exceeded the total shutdown deadline.');
+            }
+        }
+    })().finally(() => {
+        clearTimeout(timer);
+        clearTimeout(cleanupTimer);
+        if (server.state?.shutdownSignal === controller.signal) delete server.state.shutdownSignal;
+    });
     if (server.state) server.state.shutdownHandlersPromise = pending;
     return pending;
 }
@@ -72,14 +94,25 @@ export function runShutdownHandlers(reason) {
 /** Worker signals, application restarts, and primary shutdown messages share cleanup. */
 export function shutdownWorker(reason) {
     if (server.state?.workerShutdownPromise) return server.state.workerShutdownPromise;
-    if (server.state) server.state.isShuttingDown = true;
+    if (server.state) {
+        server.state.isShuttingDown = true;
+        server.state.shutdownDeadline = Date.now() + (Number(stateConfig.shutdownTimeoutMs) || 15000);
+    }
     const pending = (async () => {
         // Start services before drain tears down sockets and organization context.
         const services = runShutdownHandlers(reason);
         await drain(true, true);
         await services;
         await save('stopped');
-        process.exit(0);
+        const deadline = Number(server.state?.shutdownDeadline);
+        const remaining = Number.isFinite(deadline) ? Math.max(0, deadline - Date.now())
+            : Number(stateConfig.shutdownTimeoutMs) || 15000;
+        const flushed = await server.flushIpc?.(remaining);
+        if (flushed === false)
+            console.error('[@cocreate/cluster] Worker shutdown left unsettled IPC requests.');
+        process.exitCode = 0;
+        if (process.connected && typeof process.disconnect === 'function') process.disconnect();
+        else process.exit(0);
     })();
     if (server.state) server.state.workerShutdownPromise = pending;
     return pending;
@@ -711,7 +744,11 @@ export async function triggerGlobalShutdown(reason, completionCallback) {
 
     // Step 4: Command worker processes to shut down
     if (server.send) {
-        server.send({ execute: 'shutdown', broadcast: true });
+        try {
+            await server.send({ execute: 'shutdown', broadcast: true });
+        } catch (error) {
+            console.error('[@cocreate/cluster] Failed to dispatch worker shutdown:', error.message);
+        }
     }
     
     if (server.workers && server.workers.size === 0) {
@@ -743,7 +780,7 @@ export function evaluatePrimaryFallback() {
     if (allWorkersDown || isCordoned) {
         if (!fallbackServers.size) {
             const ports = server.config.get('ports') || {};
-            const BIND_IP = process.env.BIND_IP || '0.0.0.0';
+            const BIND_IP = process.env.BIND_IP || server.bindIp || '0.0.0.0';
 
             const handleFallback = (req, res) => {
                 res.writeHead(503, {

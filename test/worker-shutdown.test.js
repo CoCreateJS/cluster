@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 let moduleId = 0;
-async function setup(t) {
+async function setup(t, stateConfig = {}) {
     const order = [];
     const events = new Map();
     const signals = ['SIGINT', 'SIGTERM', 'SIGBREAK'];
@@ -15,7 +15,7 @@ async function setup(t) {
     t.mock.method(process, 'exit', code => order.push(`exit:${code}`));
     const stateModule = await import(`../src/state.js?worker-test=${++moduleId}`);
     const server = {
-        config: { get() {}, async query() {} },
+        config: { get: async key => key === 'state' ? stateConfig : undefined, async query() {} },
         id: 'worker-node', isPrimary: false, isWorker: true, workerId: 1, organizationId: 'platform',
         on: (name, listener) => events.set(name, listener),
         closeEdgeListeners: () => order.push('cordon'),
@@ -81,9 +81,11 @@ test('primary message, direct worker signals, and worker restart each invoke loc
 });
 
 test('worker hook failure or timeout does not prevent shutdown', async t => {
-    const { server, shutdownWorker, order } = await setup(t);
+    const { server, shutdownWorker, order } = await setup(t, {
+        shutdownHandlersTimeoutMs: 20,
+        shutdownTimeoutMs: 40
+    });
     t.mock.method(console, 'error', () => {});
-    t.mock.timers.enable({ apis: ['setTimeout'] });
     let signal;
     server.shutdownHandlers.add(() => { throw new Error('failed push'); });
     server.shutdownHandlers.add((reason, controllerSignal) => {
@@ -91,7 +93,6 @@ test('worker hook failure or timeout does not prevent shutdown', async t => {
         return new Promise(() => {});
     });
     const pending = shutdownWorker('SIGTERM');
-    t.mock.timers.tick(10000);
     await pending;
     assert.ok(signal.aborted);
     assert.ok(order.includes('drain'));

@@ -209,12 +209,12 @@ Example workflow request body:
 ### Node API key initialization
 
 After `server.db` is attached, the primary runs `src/apikey.js` to read one
-upload-capable API key (`type: "key"`, `admin: true`, including the supported
+upload-capable API key (`type: "apiKey"`, `admin: true`, including the supported
 string/number boolean forms) from its configured organization's `keys` array.
 Selection is ordered by record ID. It does not infer another organization from
 the cluster name or fetch GitHub credentials.
 
-The handler uses `server.config.prompt({ apikey: { value } })` to update memory,
+The handler uses `server.config.prompt({ apiKey: { value } })` to update memory,
 the process environment, and `~/CoCreate.config.js` while preserving the other
 global settings. Workers inherit the environment rather than repeating the
 lookup or writing the file. No key is generated when none exists. Read or

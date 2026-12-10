@@ -24,8 +24,8 @@ export async function init(server) {
             host: server.host,
             array: 'keys',
             filter: {
-                query: { type: 'key', admin: { $in: [true, 'true', 1, '1'] } },
-                key: { key: 1 },
+                query: { type: 'apiKey', admin: { $in: [true, 'true', 1, '1'] } },
+                key: { apiKey: 1 },
                 sort: [{ key: 'uuid', direction: 'asc' }],
                 limit: 1
             }
@@ -39,13 +39,13 @@ export async function init(server) {
         throw new Error('Unable to read the node organization API key.');
     }
 
-    const apikey = response.object?.[0]?.key;
-    if (apikey === undefined) return;
-    if (typeof apikey !== 'string' || !apikey.trim()) {
+    const apiKey = response.object?.[0]?.apiKey;
+    if (apiKey === undefined) return;
+    if (typeof apiKey !== 'string' || !apiKey.trim()) {
         throw new Error('The node organization API key is invalid.');
     }
 
-    await server.config.prompt({ apikey: { value: apikey } });
+    await server.config.prompt({ apiKey: { value: apiKey } });
 }
 
 export default { init };

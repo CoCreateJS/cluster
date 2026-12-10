@@ -17,7 +17,7 @@ const managedRole = apiKeySeed.object.find(record => record.name === 'Cluster Ma
 async function setup(t, { failProvisioning = false } = {}) {
     const credential = 'test-managed-key';
     const role = { ...managedRole, uuid: '01990000-0000-7000-8000-000000000001' };
-    const key = { type: 'key', key: credential, roles: [role.uuid] };
+    const key = { type: 'apiKey', status: 'active', apiKey: credential, roles: [role.uuid] };
     const parentWrites = [], outbound = [], inventories = new Map();
     const savedCluster = {
         _id: 'tenant-cluster', name: 'Tenant', managedOrganization: 'tenant', host: 'tenant.test',
@@ -52,7 +52,7 @@ async function setup(t, { failProvisioning = false } = {}) {
                     if (request.object) return { object: request.object.some(selector => queryData(role, selector)) ? [role] : [] };
                     return { object: queryData(key, request.filter.query) ? [key] : [] };
                 }
-                assert.equal(request.apikey, undefined);
+                assert.equal(request.apiKey, undefined);
                 if (request.array === 'workflows') {
                     return { object: [provisioning, provider].filter(record => record.name === request.filter.query.name) };
                 }
@@ -83,7 +83,7 @@ async function setup(t, { failProvisioning = false } = {}) {
         assert.equal(url, 'https://platform.test');
         assert.equal(options.method, 'POST');
         const body = JSON.parse(options.body);
-        assert.equal(body.apikey, undefined);
+        assert.equal(body.apiKey, undefined);
         outbound.push(body);
         return new Promise((resolve, reject) => {
             const req = request({
@@ -111,7 +111,7 @@ test('Manager sends an authorized provisioning workflow to the platform transpor
     const { manager, makeManager, parentWrites, outbound, inventories } = await setup(t);
     const payload = { execute: 'workflow.createOrganizationServer', organizationId: 'forged',
         managedOrganization: 'forged', createOrganizationServer: { _id: 'tenant-cluster', deployment: { cloud: 'cloud', region: 'test-region', type: 'small' } } };
-    const result = await manager.send({ ...payload, apikey: 'excluded' });
+    const result = await manager.send({ ...payload, apiKey: 'excluded' });
     assert.equal(result.data.id, 'instance');
     const serverId = result.data.server.uuid;
     assert.equal(inventories.get('platform:' + serverId)['deployment.id'], 'instance');

@@ -108,7 +108,7 @@ test('HTTP session auth mutates payload to the verified identity and uses the in
     assert.equal(authCalls[0].payload.token, undefined);
     assert.equal(calls[0][1].userId, 'verified-user');
     assert.equal(calls[1][1].userId, 'verified-user');
-    assert.equal(calls[0][1].apikey, undefined);
+    assert.equal(calls[0][1].apiKey, undefined);
 });
 
 test('HTTP rejected session stays anonymous and preserves API-key authorization', async () => {
@@ -120,7 +120,7 @@ test('HTTP rejected session stays anonymous and preserves API-key authorization'
     });
     assert.equal(result.status, 200);
     assert.equal(calls[0][1].userId, undefined);
-    assert.equal(calls[0][1].apikey, 'api-key');
+    assert.equal(calls[0][1].apiKey, 'api-key');
     assert.equal(calls[1][1].userId, undefined);
 });
 
@@ -137,7 +137,7 @@ test('HTTP expired cookie session is anonymous and does not become an API key', 
     });
     assert.equal(result.status, 200);
     assert.equal(calls[0][1].userId, undefined);
-    assert.equal(calls[0][1].apikey, undefined);
+    assert.equal(calls[0][1].apiKey, undefined);
     assert.equal(calls[1][1].userId, undefined);
 });
 
@@ -202,11 +202,11 @@ test('the HTTP edge supplies host scope, strips the key and dispatches authorize
         const { server, calls } = await setup(envelope => ({
             authorized: { ...envelope, marker: 'from authorizer' }, error: []
         }));
-        const result = await invoke(server, { ...input, host: 'forged.test', organizationId: 'forged', userId: 'forged', apikey: 'forged' });
+        const result = await invoke(server, { ...input, host: 'forged.test', organizationId: 'forged', userId: 'forged', apiKey: 'forged' });
         assert.equal(result.status, 200);
         assert.deepEqual(calls.map(([name]) => name), ['authorize', service]);
-        assert.equal(calls[0][1].apikey, 'transport-key');
-        assert.equal(calls[1][1].apikey, undefined);
+        assert.equal(calls[0][1].apiKey, 'transport-key');
+        assert.equal(calls[1][1].apiKey, undefined);
         assert.equal(calls[1][1].userId, undefined);
         assert.equal(calls[1][1].organizationId, 'platform');
         assert.equal(calls[1][1].host, 'platform.test');
@@ -256,7 +256,7 @@ test('HTTP dispatch runs the API pipeline using sanitized input', async () => {
     const result = await invoke(server, operation);
     assert.equal(result.status, 200);
     assert.deepEqual(result.body.cloud, { allowed: true });
-    assert.equal(result.body.apikey, undefined);
+    assert.equal(result.body.apiKey, undefined);
     assert.deepEqual(reads, ['apis', 'endpoints']);
 });
 
@@ -271,5 +271,5 @@ test('HTTP dispatch executes the named workflow and sends its evaluated result',
     const result = await invoke(server, workflow);
     assert.equal(result.status, 200);
     assert.deepEqual(result.body.scale, { accepted: true });
-    assert.equal(result.body.apikey, undefined);
+    assert.equal(result.body.apiKey, undefined);
 });

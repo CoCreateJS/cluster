@@ -51,6 +51,29 @@ export function init(server, pendingPromises) {
     }
     const organizationWorkers = server.organizationWorkers ||= new Map();
 
+    server.flushIpc = async (timeoutMs = 0) => {
+        const deadline = Date.now() + Math.max(0, Number(timeoutMs) || 0);
+        while (pendingPromises.size) {
+            const pending = [...pendingPromises.values()].map(entry => entry.promise).filter(Boolean);
+            const remaining = deadline - Date.now();
+            if (remaining <= 0 || pending.length === 0) break;
+            let timer;
+            const completed = await Promise.race([
+                Promise.allSettled(pending).then(() => true),
+                new Promise(resolve => { timer = setTimeout(() => resolve(false), remaining); })
+            ]);
+            clearTimeout(timer);
+            if (!completed) break;
+        }
+        if (!pendingPromises.size) return true;
+        const error = new Error('IPC requests did not settle before worker shutdown.');
+        for (const [key, pending] of pendingPromises) {
+            pendingPromises.delete(key);
+            pending.reject(error);
+        }
+        return false;
+    };
+
     function transportEnvelope(payload) { return encode(payload, { operators: false }); }
 
     function decodeEnvelope(payload) {
@@ -63,11 +86,13 @@ export function init(server, pendingPromises) {
     }
 
     function request(send, payload, key, workerId) {
-        return new Promise((resolve, reject) => {
-            pendingPromises.set(key, { resolve, reject, workerId });
-            try { send(transportEnvelope(payload)); }
-            catch (error) { pendingPromises.delete(key); reject(error); }
-        });
+        let resolve;
+        let reject;
+        const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+        pendingPromises.set(key, { resolve, reject, workerId, promise });
+        try { send(transportEnvelope(payload)); }
+        catch (error) { pendingPromises.delete(key); reject(error); }
+        return promise;
     }
 
     function resolveResponse(payload, key) {
@@ -209,6 +234,19 @@ export function init(server, pendingPromises) {
             return;
         }
         prepareEnvelope(payload);
+
+        // A worker exits as part of handling this command, so acknowledge
+        // acceptance before invoking the shutdown listener that terminates it.
+        if (!server.isPrimary && payload.execute === 'shutdown') {
+            await reply(transportEnvelope({ ...payload, response: true, accepted: true }));
+            try {
+                await deliverLocal(payload, true);
+            } catch (error) {
+                console.error('[@cocreate/cluster] Worker shutdown handler failed:', error.message);
+            }
+            return;
+        }
+
         let result;
         try {
             result = server.isPrimary ? await route(payload, true) : await deliverLocal(payload, true);
@@ -222,7 +260,9 @@ export function init(server, pendingPromises) {
         process.on(method, (organizationId, details = {}) => {
             const payload = { execute: method, organizationId, workerId: details.workerId ?? server.workerId };
             if (server.isPrimary) updateOrganizationWorker(payload);
-            else server.send(payload);
+            else server.send(payload).catch(error => {
+                console.error(`[@cocreate/cluster] Failed to report ${method}:`, error.message);
+            });
         });
     }
     if (server.isPrimary) {
@@ -241,7 +281,12 @@ export function init(server, pendingPromises) {
             }
         });
     } else {
-        process.on('message', payload => receive(payload, reply => process.send(reply)));
+        process.on('message', payload => receive(payload, reply => {
+            if (payload.execute !== 'shutdown') return process.send(reply);
+            return new Promise((resolve, reject) => {
+                process.send(reply, error => error ? reject(error) : resolve());
+            });
+        }));
     }
 
     return function send(payload = {}) {

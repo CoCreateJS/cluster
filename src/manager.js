@@ -21,7 +21,7 @@ export async function init(server) {
                 }
                 payload.organizationId = manager.organizationId;
                 payload.managedOrganization = server.organizationId;
-                delete payload.apikey;
+                delete payload.apiKey;
                 phase = 'transport';
                 const response = await server.fetch(`https://${manager.host}`, {
                     method: 'POST',

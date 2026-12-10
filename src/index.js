@@ -33,6 +33,27 @@ function nativeServers(registry) {
         .filter(([key, value]) => /^\d+$/.test(key) && value && typeof value.listen === 'function')
         .map(([key, listener]) => [Number(key), listener]);
 }
+
+function closeListener(listener, onClosing, signal) {
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        const finish = error => {
+            if (settled) return;
+            settled = true;
+            error ? reject(error) : resolve();
+        };
+        let result;
+        try {
+            result = listener.close(finish, { signal });
+        } catch (error) {
+            finish(error);
+            return;
+        }
+        onClosing?.();
+        if (result && typeof result.then === 'function') result.then(() => finish(), finish);
+        else if (listener.close.length === 0) finish();
+    });
+}
 import Repository from './repository/index.js';
 import Workers from './workers.js';
 
@@ -133,7 +154,9 @@ export class CoCreateServer {
             .map(([, listener]) => listener)
             .filter(listener => listener.listening);
         if (!listeners.length) return Promise.resolve();
-        const closed = Promise.all(listeners.map(listener => Promise.resolve(listener.close())));
+        const signal = this.state?.shutdownSignal;
+        const closed = Promise.all(listeners.map(listener => closeListener(listener, () =>
+            this.emit('edgeListenerClosing', { listener }), signal)));
         if (!usingTcp && this.isWorker && !this.isPrimary && process.connected && this.send) {
             return closed.then(() => this.send({ execute: 'worker.listening', state: false }));
         }
