@@ -1,6 +1,6 @@
 {
   "name": "@cocreate/cluster",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "Composable Node.js worker supervisor for multi-tenant applications. Coordinates native worker processes, HTTP and WebSocket traffic, graceful lifecycle and sandboxed AST execution.",
   "keywords": [
     "cocreatejs",

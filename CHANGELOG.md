@@ -1,3 +1,23 @@
+# [4.1.0](https://github.com/CoCreateJS/cluster/compare/v4.0.0...v4.1.0) (2026-12-10)
+
+
+### Bug Fixes
+
+* activate initialized TCP listeners after HTTP setup ([612e737](https://github.com/CoCreateJS/cluster/commit/612e7373df49c4af5cc7e208c2f1f63e2965182e))
+* **cluster:** distribute DNS listeners across workers ([9a14568](https://github.com/CoCreateJS/cluster/commit/9a145684ee9c631e27a1b768a04179339a8b41ae))
+* **cluster:** keep HTTP online when optional QUIC fails ([c54b876](https://github.com/CoCreateJS/cluster/commit/c54b876bd2054bb21d8f36d3399eb70dc18fd708))
+* normalize server startup binding and config ([8cd8cd1](https://github.com/CoCreateJS/cluster/commit/8cd8cd17b0a16cf9e55317ba7f9bc70b8c0a1244))
+* update dependencies and release automation ([8f47ead](https://github.com/CoCreateJS/cluster/commit/8f47eadd74e3a49211307b1532e184fb4dd6062e))
+
+
+### Features
+
+* **cluster:** coordinate QUIC edge listeners ([75a5aae](https://github.com/CoCreateJS/cluster/commit/75a5aaebfdfe3f255bb6a56648c04f3ee769f836))
+* consolidate cluster communication on sockets ([7b9b360](https://github.com/CoCreateJS/cluster/commit/7b9b36024c9f67ad1e457b8d93966a4c6666b244))
+* improve worker routing and normalize cluster identity ([0e67177](https://github.com/CoCreateJS/cluster/commit/0e67177f1a4dc61bcfc1a3249c719851e4e1eb70))
+* initialize DNS in workers ([522f147](https://github.com/CoCreateJS/cluster/commit/522f1478c118c0480169d567311b7f9cb4205af9))
+* unify authentication session contract ([9596089](https://github.com/CoCreateJS/cluster/commit/95960896768d6bb13fc35d9aa4553c0deff94d7a))
+
 # [4.0.0](https://github.com/CoCreateJS/cluster/compare/v3.0.1...v4.0.0) (2026-12-04)
 
 
