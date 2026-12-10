@@ -45,10 +45,10 @@
   "type": "module",
   "main": "./src/index.js",
   "dependencies": {
-    "@cocreate/events": "^4.0.0",
+    "@cocreate/events": "^3.0.0",
     "@cocreate/fetch": "^1.0.0",
     "@cocreate/socket": "^4.0.0",
-    "@cocreate/tls": "^2.0.2",
-    "@cocreate/utils": "^2.0.3"
+    "@cocreate/tls": "^3.0.0",
+    "@cocreate/utils": "^3.0.0"
   }
 }
