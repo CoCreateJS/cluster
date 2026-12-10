@@ -1,3 +1,10 @@
+## [4.1.1](https://github.com/CoCreateJS/cluster/compare/v4.1.0...v4.1.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* update CoCreate dependency ranges ([30453f7](https://github.com/CoCreateJS/cluster/commit/30453f73cf09a7a938f1f0c6583c367130038743))
+
 # [4.1.0](https://github.com/CoCreateJS/cluster/compare/v4.0.0...v4.1.0) (2026-12-10)
 
 
