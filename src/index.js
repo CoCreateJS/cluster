@@ -16,8 +16,6 @@
  *
  ********************************************************************************/
 
-import dgram from 'node:dgram';
-import os from 'node:os';
 import { uuid, serverQuery } from '@cocreate/utils';
 import Manager from './manager.js';
 import Fetch from '@cocreate/fetch';
@@ -57,36 +55,6 @@ const optionalBoolean = value => value === undefined
     ? undefined
     : value === true || value === 'true';
 
-function getRouteAddress(type, host) {
-    return new Promise(resolve => {
-        const socket = dgram.createSocket(type);
-        const finish = address => {
-            socket.off('error', onError);
-            try { socket.close(); } catch {}
-            resolve(address);
-        };
-        const onError = () => finish(null);
-        socket.once('error', onError);
-        try {
-            socket.connect(53, host, () => {
-                const { address } = socket.address();
-                finish(address === '::' || address === '0.0.0.0' ? null : address);
-            });
-        }
-        catch { finish(null); }
-    });
-}
-
-function getUnambiguousLocalIP() {
-    const addresses = Object.values(os.networkInterfaces()).flat()
-        .filter(info => !info.internal &&
-            (info.family === 'IPv4' || info.family === 4 ||
-                (info.family === 'IPv6' || info.family === 6) &&
-                !info.address.toLowerCase().startsWith('fe80:')))
-        .map(info => info.address);
-    return new Set(addresses).size === 1 ? addresses[0] : null;
-}
-
 export { Workers as ClusterManager } from './workers.js';
 
 /**
@@ -99,7 +67,6 @@ export class CoCreateServer {
     constructor() {
         this.id = process.env.serverId || null;
         this.clusterId = process.env.clusterId || null;
-        this.bindIp = process.env.SERVER_BIND_IP || null;
         this.isInitialized = false;
         if (process.env.SERVER_IS_DNS !== undefined)
             this.isDNS = optionalBoolean(process.env.SERVER_IS_DNS);
@@ -114,14 +81,6 @@ export class CoCreateServer {
         this.isPrimary = this.workers.isPrimary;
         this.isWorker = this.workers.isWorker;
 
-    }
-
-    async resolveBindIP() {
-        if (this.bindIp) return this.bindIp;
-        this.bindIp = await getRouteAddress('udp4', '1.1.1.1') ||
-            await getRouteAddress('udp6', '2606:4700:4700::1111') ||
-            getUnambiguousLocalIP();
-        return this.bindIp;
     }
 
     async emitAsync(event, payload) {
@@ -284,7 +243,6 @@ export class CoCreateServer {
         await Manager.init(this);
         if (this.isPrimary) {
             console.log(`[@cocreate/cluster] [PRIMARY] Orchestrator running with PID: ${process.pid} (Server ID: ${this.id})`);
-            await this.resolveBindIP();
             // Reset logs array for a fresh logging session on primary startup
             await this.db.execute(this.state.getServerObject({ logs: [] }));
 
