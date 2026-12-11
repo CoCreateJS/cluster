@@ -18,7 +18,6 @@
 
 import { uuid, serverQuery } from '@cocreate/utils';
 import Manager from './manager.js';
-import ApiKey from './apikey.js';
 import OAuth from './oauth.js';
 
 import Repository from './repository/index.js';
@@ -108,11 +107,6 @@ export class CoCreateServer {
                 throw new Error('Unable to read the saved server deployment.');
             }
             persistedServer = response.object[0];
-        }
-        try {
-            await ApiKey.init(this);
-        } catch {
-            console.error('[@cocreate/cluster] Unable to initialize the node organization API key.');
         }
         await Manager.init(this);
         if (this.isPrimary) {

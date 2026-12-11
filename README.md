@@ -148,8 +148,8 @@ snapshot of that config and freezes the outbound connection after attaching its
 `send()` method. Later
 config changes do not alter the active connection; `send()` remains callable. When
 the configured manager organization matches this server's organization, this is
-the manager host and has no upstream `server.manager` connection. Other servers get an outbound connection
-whose fields come from config, not server inventory. `send` POSTs to the manager
+the manager host and has no upstream connection. `server.manager.execute()` remains available for authorized incoming requests. Other servers get an outbound connection
+whose fields come from config, not server inventory. Manager uses `manager.apiKey` or the root `apiKey`; if neither exists, the primary exchanges the root `token` over HTTPS using `manager.exchange` and persists the returned root `apiKey` before workers start. HTTP owns authentication and authorization. `send` POSTs to the manager
 over `server.fetch`; manager credentials are not read from or persisted to the
 servers collection.
 
@@ -167,8 +167,7 @@ key is removed; transport routing fields remain intact. The destination URL supp
 the HTTP Host header, and the receiver derives the authoritative envelope host from it.
 The central Cluster
 HTTP handler resolves organization scope, authorizes the payload, and dispatches it
-to API, database, workflow, or a registered server event. Manager has no inbound HTTP
-handler; its `server.manager` connection only sends requests.
+to API, database, workflow, or a registered server event. Manager has no separate inbound HTTP handler; the shared HTTP dispatcher invokes its `execute()` method.
 
 State saves update the local `servers` record through standard DB CRUD. Native DB
 awareness distributes that mutation to registered peers; State does not issue a
@@ -224,24 +223,6 @@ Example workflow request body:
 ```json
 { "execute": "workflow.example", "example": [{ "input": "value" }] }
 ```
-
-### Node API key initialization
-
-After `server.db` is attached, the primary runs `src/apikey.js` to read one
-upload-capable API key (`type: "apiKey"`, `admin: true`, including the supported
-string/number boolean forms) from its configured organization's `keys` array.
-Selection is ordered by record ID. It does not infer another organization from
-the cluster name or fetch GitHub credentials.
-
-The handler uses `server.config.prompt({ apiKey: { value } })` to update memory,
-the process environment, and `~/CoCreate.config.js` while preserving the other
-global settings. Workers inherit the environment rather than repeating the
-lookup or writing the file. No key is generated when none exists. Read or
-validation failures produce a generic boot diagnostic and do not prevent the
-server from starting; credentials are never logged by the handler.
-
-Cloud startup data contains node identity, host, and bootstrap storage, but no
-CoCreate API key. The runtime obtains that key after storage is available.
 
 ### Authoritative DNS
 
@@ -794,7 +775,7 @@ scale-in use the same workflow dispatch helper; the separate provisioning servic
 
 AutoScaler selects its own deployment and invokes the same workflow through local
 `server.workflow.execute` or upstream `server.manager.send`. The central HTTP transport
-scopes, authorizes and dispatches that envelope. Manager has no inbound HTTP handler.
+scopes, authorizes and dispatches that envelope. Manager uses the shared HTTP handler for inbound execution.
 
 
 ## Mesh peer connection and close contract
