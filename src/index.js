@@ -46,14 +46,6 @@ export class CoCreateServer {
 
     }
 
-    // Temporary compatibility until State publishes lifecycle events directly.
-    closeEdgeListeners() {
-        return this.emit?.('state.cordon', { value: true, await: true });
-    }
-
-    restoreEdgeListeners() {
-        return this.emit?.('state.cordon', { value: false, await: true });
-    }
 
     async init() {
         if (this.isInitialized) {
