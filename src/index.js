@@ -93,11 +93,8 @@ export class CoCreateServer {
     async #closeEdgeListeners() {
         if (!this.isWorker) return Promise.resolve();
         await this.dns?.stop?.();
-        const usingTcp = Boolean(this.tcp && this.tcp.config?.enabled !== false);
-        const dedicatedHttps = this.workerHttpsPort === undefined ? [] : nativeServers(this.http)
-            .filter(([port]) => port === this.workerHttpsPort).map(([, listener]) => listener);
-        const listeners = [...(usingTcp ? [] : nativeServers(this.http).map(([, listener]) => listener)),
-            ...(usingTcp ? dedicatedHttps : []), ...nativeServers(this.quic).map(([, listener]) => listener)]
+        const listeners = [...(this.http?.nativeListeners?.() ?? nativeServers(this.http)), ...nativeServers(this.quic)]
+            .map(([, listener]) => listener)
             .filter(listener => listener.listening);
         if (!listeners.length) return Promise.resolve();
         const signal = this.state?.shutdownSignal;
@@ -114,7 +111,7 @@ export class CoCreateServer {
         const isCordoned = this.state?.isCordon || this.state?.isCordoned;
         if (!this.isWorker || this.state?.isDraining || isCordoned || this.state?.isShuttingDown) return;
         return this.startEdgeListeners().catch(error => {
-            console.error(`[@cocreate/${this.tcp ? 'tcp' : 'cluster'}] Failed to restore edge listeners:`, error.message);
+            console.error('[@cocreate/cluster] Failed to restore edge listeners:', error.message);
         });
     }
 
@@ -137,15 +134,10 @@ export class CoCreateServer {
             this.workerHttpsPort = port;
             this.http.createServer(port, true);
         }
-        const usingTcp = Boolean(this.tcp && this.tcp.config?.enabled !== false);
         const registry = this.http;
         const BIND_IP = process.env.BIND_IP || this.bindIp || '0.0.0.0';
-        const dedicatedHttps = this.workerHttpsPort === undefined ? [] : nativeServers(this.http)
-            .filter(([port]) => port === this.workerHttpsPort);
-        const listeners = [...(usingTcp ? [] : nativeServers(registry)),
-            ...(usingTcp ? dedicatedHttps : []), ...nativeServers(this.quic)]
+        const listeners = [...(registry?.nativeListeners?.() ?? nativeServers(registry)), ...nativeServers(this.quic)]
             .filter(([, listener]) => !listener.managedByDns);
-        if (!listeners.length && !this.dns && !usingTcp) throw new Error('No HTTP or TCP server instances have been created.');
         await this.dns?.start?.();
         await Promise.all(listeners.map(async ([port, listener]) => {
             if (listener.listening) return;
