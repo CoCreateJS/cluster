@@ -92,7 +92,6 @@ export class CoCreateServer {
 
     async #closeEdgeListeners() {
         if (!this.isWorker) return Promise.resolve();
-        await this.dns?.stop?.();
         const listeners = [...(this.http?.nativeListeners?.() ?? nativeServers(this.http))]
             .map(([, listener]) => listener)
             .filter(listener => listener.listening);
@@ -136,9 +135,7 @@ export class CoCreateServer {
         }
         const registry = this.http;
         const BIND_IP = process.env.BIND_IP || this.bindIp || '0.0.0.0';
-        const listeners = [...(registry?.nativeListeners?.() ?? nativeServers(registry))]
-            .filter(([, listener]) => !listener.managedByDns);
-        await this.dns?.start?.();
+        const listeners = [...(registry?.nativeListeners?.() ?? nativeServers(registry))];
         await Promise.all(listeners.map(async ([port, listener]) => {
             if (listener.listening) return;
             try {
