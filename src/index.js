@@ -16,7 +16,6 @@
  *
  ********************************************************************************/
 
-import { on as sharedOn, once as sharedOnce, off as sharedOff, emit as sharedEmit } from '@cocreate/events/core';
 import dgram from 'node:dgram';
 import os from 'node:os';
 import { uuid, serverQuery } from '@cocreate/utils';
@@ -125,16 +124,9 @@ export class CoCreateServer {
         return this.bindIp;
     }
 
-    /** Public event API delegates to the runtime shared event system. * @private
- * @environment server
- */
-    on(event, listener) { sharedOn(event, listener); return this; }
-    once(event, listener) { sharedOnce(event, listener); return this; }
-    off(event, listener) { sharedOff(event, listener); return this; }
-    emit(event, payload) { return sharedEmit(event, payload); }
     async emitAsync(event, payload) {
         const dispatchPayload = { ...payload, await: true };
-        const result = await sharedEmit(event, dispatchPayload);
+        const result = await this.emit(event, dispatchPayload);
         return result === dispatchPayload ? payload : result;
     }
 
