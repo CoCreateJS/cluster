@@ -170,11 +170,10 @@ export class CoCreateServer {
 
             this.oauth = await OAuth.init(this);
             this.socket?.attach();
-            if (!this.state?.isCordon && !this.state?.isCordoned && !this.state?.isDraining && !this.state?.isShuttingDown) {
-                await this.emit('server.ready', { await: true });
-            } else {
+            if (this.state?.isCordon || this.state?.isCordoned || this.state?.isDraining || this.state?.isShuttingDown) {
                 await this.emit('state.cordon', { value: true, await: true });
             }
+            await this.emit('server.ready', { await: true });
 
 
             // Publish worker active running state object to DB upon creation/startup
