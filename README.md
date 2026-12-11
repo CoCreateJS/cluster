@@ -1,4 +1,4 @@
-# CoCreate Server
+# CoCreate Cluster
 
 A secure, stateless, clustered headless server built for high-performance multi-tenancy, real-time collaboration, native process supervision, and distributed Socket execution. This module serves as the primary orchestrator of the CoCreate ecosystem.
 
@@ -91,8 +91,7 @@ When every worker enters draining or cordoned mode, the Primary process automati
 | Module | Purpose |
 | --- | --- |
 | `index.js` | Primary server orchestrator |
-| `getDeployment.js` | Infrastructure detection |
-| `getIp.js` | Public and private IP resolution |
+| `workers.js` | Native worker lifecycle and environment propagation |
 
 ---
 
@@ -123,6 +122,19 @@ For example, `@cocreate/server` initializes `@cocreate/db` and assigns the
 result to `server.db` before calling `server.init()`. Cluster code uses
 `server.db.execute()` and `server.db.getOrganization()`; the database package is
 not a Cluster dependency.
+
+### Deployment context
+
+`@cocreate/server` initializes `server.deployment` using the server-side
+`getDeployment()` utility from `@cocreate/utils`. That utility includes geographic
+and network location discovery through `getLocation()`, returning the result as
+`server.deployment.location`. Server reconciles persisted deployment metadata and
+sets `server.ip` before calling `server.init()`.
+
+Cluster consumes this context without performing deployment or public location
+discovery. It retains local binding IP resolution (`server.bindIp`) and passes
+`SERVER_DEPLOYMENT`, `SERVER_IP`, and `SERVER_BIND_IP` to child workers. Workers
+inherit the primary's deployment context.
 
 ---
 
@@ -251,6 +263,9 @@ Every server instance extends Node.js `EventEmitter`.
 | Property | Description |
 | --- | --- |
 | `id` | Unique server identifier |
+| `deployment` | Deployment metadata supplied by Server, including `deployment.location` |
+| `ip` | Public IP supplied by Server |
+| `bindIp` | Local listener binding address resolved by Cluster |
 | `isPrimary` | Indicates Primary process |
 | `isWorker` | Indicates this process runs worker responsibilities; true alongside `isPrimary` when worker count is zero |
 | `workerId` | Worker identifier |
@@ -644,7 +659,6 @@ Upcoming improvements include:
 - Improved process supervision
 - Adaptive worker allocation
 - Expanded telemetry integration
-- Additional deployment adapters
 
 ---
 
