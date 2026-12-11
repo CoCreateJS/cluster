@@ -47,13 +47,6 @@ export class CoCreateServer {
 
     }
 
-    async emitAsync(event, payload) {
-        const dispatchPayload = { ...payload, await: true };
-        const result = await this.emit(event, dispatchPayload);
-        return result === dispatchPayload ? payload : result;
-    }
-
-
     // Temporary compatibility until State publishes lifecycle events directly.
     closeEdgeListeners() {
         return this.emit?.('state.cordon', { value: true, await: true });

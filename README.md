@@ -830,5 +830,5 @@ scaleIn lifecycle, while CPU/memory alone cannot remove the final node. Socket S
 existing grace period remains responsible for local activity tracking; the own organization can report idle without unloading services needed for shutdown.
 # Event API
 
-CoCreate Server attaches `on`, `once`, `off`, and `emit` directly from `@cocreate/events` before Cluster initialization. Cluster consumes these runtime methods and does not initialize an event registry. Its existing `emitAsync` helper delegates to `server.emit`. Event names match exactly, while expression subscriptions use CoCreate Evaluate. Socket Server and its Socket Client remain responsible for communication between separate runtimes.
+CoCreate Server attaches `on`, `once`, `off`, and `emit` directly from `@cocreate/events` before Cluster initialization. Cluster consumes these runtime methods and does not initialize an event registry. For awaited dispatch, use `await server.emit(event, { ...payload, await: true })`. Event names match exactly, while expression subscriptions use CoCreate Evaluate. Socket Server and its Socket Client remain responsible for communication between separate runtimes.
 
