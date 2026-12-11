@@ -18,7 +18,6 @@
 
 import { uuid, serverQuery } from '@cocreate/utils';
 import Manager from './manager.js';
-import Fetch from '@cocreate/fetch';
 import ApiKey from './apikey.js';
 import OAuth from './oauth.js';
 
@@ -38,7 +37,6 @@ export class CoCreateServer {
         this.id = process.env.serverId || null;
         this.clusterId = process.env.clusterId || null;
         this.isInitialized = false;
-        this.fetch = Fetch;
 
         // The local worker collection also owns its process lifecycle.
         this.workers = new Workers(this);

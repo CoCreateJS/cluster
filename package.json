@@ -45,7 +45,6 @@
   "type": "module",
   "main": "./src/index.js",
   "dependencies": {
-    "@cocreate/fetch": "^1.0.0",
     "@cocreate/socket": "^4.1.0",
     "@cocreate/tls": "^3.0.1",
     "@cocreate/utils": "^3.1.0"
