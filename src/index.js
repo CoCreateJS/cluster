@@ -19,8 +19,7 @@
 import { on as sharedOn, once as sharedOnce, off as sharedOff, emit as sharedEmit } from '@cocreate/events/core';
 import dgram from 'node:dgram';
 import os from 'node:os';
-import { uuid, getClientInfo, serverQuery } from '@cocreate/utils';
-import getDeployment from './getDeployment.js';
+import { uuid, serverQuery } from '@cocreate/utils';
 import Manager from './manager.js';
 import Fetch from '@cocreate/fetch';
 import ApiKey from './apikey.js';
@@ -293,14 +292,7 @@ export class CoCreateServer {
         await Manager.init(this);
         if (this.isPrimary) {
             console.log(`[@cocreate/cluster] [PRIMARY] Orchestrator running with PID: ${process.pid} (Server ID: ${this.id})`);
-            const location = await getClientInfo();
-            this.ip = location.ip;
             await this.resolveBindIP();
-            this.deployment = await getDeployment(this.id, {
-                ...persistedServer?.deployment,
-                ...this.deployment,
-                location: { ...persistedServer?.deployment?.location, ...location }
-            });
             // Reset logs array for a fresh logging session on primary startup
             await this.db.execute(this.state.getServerObject({ logs: [] }));
 
@@ -326,23 +318,6 @@ export class CoCreateServer {
 
             if (!this.isPrimary) {
                 console.log(`[@cocreate/cluster] [WORKER ${this.workerId}] running with PID: ${process.pid} (Server ID: ${this.id})`);
-            }
-
-            if (!this.ip) {
-                this.ip = process.env.SERVER_IP || (await getClientInfo()).ip;
-            }
-
-            if (!this.deployment) {
-                try {
-                    this.deployment = process.env.SERVER_DEPLOYMENT
-                        ? JSON.parse(process.env.SERVER_DEPLOYMENT)
-                        : await getDeployment(this.id);
-                } catch (error) {
-                    this.deployment = await getDeployment(this.id);
-                }
-            }
-            if (!this.deployment.location) {
-                this.deployment.location = await getClientInfo(this.id);
             }
 
             this.oauth = await OAuth.init(this);
