@@ -93,11 +93,10 @@ export class CoCreateServer {
     async #closeEdgeListeners() {
         if (!this.isWorker) return Promise.resolve();
         await this.dns?.stop?.();
-        const tcpListeners = nativeServers(this.tcp);
-        const usingTcp = tcpListeners.length > 0;
+        const usingTcp = Boolean(this.tcp && this.tcp.config?.enabled !== false);
         const dedicatedHttps = this.workerHttpsPort === undefined ? [] : nativeServers(this.http)
             .filter(([port]) => port === this.workerHttpsPort).map(([, listener]) => listener);
-        const listeners = [...(usingTcp ? tcpListeners.map(([, listener]) => listener) : nativeServers(this.http).map(([, listener]) => listener)),
+        const listeners = [...(usingTcp ? [] : nativeServers(this.http).map(([, listener]) => listener)),
             ...(usingTcp ? dedicatedHttps : []), ...nativeServers(this.quic).map(([, listener]) => listener)]
             .filter(listener => listener.listening);
         if (!listeners.length) return Promise.resolve();
@@ -138,16 +137,15 @@ export class CoCreateServer {
             this.workerHttpsPort = port;
             this.http.createServer(port, true);
         }
-        const tcpListeners = nativeServers(this.tcp);
-        const usingTcp = tcpListeners.length > 0;
-        const registry = usingTcp ? this.tcp : this.http;
+        const usingTcp = Boolean(this.tcp && this.tcp.config?.enabled !== false);
+        const registry = this.http;
         const BIND_IP = process.env.BIND_IP || this.bindIp || '0.0.0.0';
         const dedicatedHttps = this.workerHttpsPort === undefined ? [] : nativeServers(this.http)
             .filter(([port]) => port === this.workerHttpsPort);
-        const listeners = [...(usingTcp ? tcpListeners : nativeServers(registry)),
+        const listeners = [...(usingTcp ? [] : nativeServers(registry)),
             ...(usingTcp ? dedicatedHttps : []), ...nativeServers(this.quic)]
             .filter(([, listener]) => !listener.managedByDns);
-        if (!listeners.length && !this.dns) throw new Error('No HTTP or TCP server instances have been created.');
+        if (!listeners.length && !this.dns && !usingTcp) throw new Error('No HTTP or TCP server instances have been created.');
         await this.dns?.start?.();
         await Promise.all(listeners.map(async ([port, listener]) => {
             if (listener.listening) return;
@@ -271,6 +269,7 @@ export class CoCreateServer {
             this.oauth = await OAuth.init(this);
             this.socket?.attach();
             if (!this.state?.isCordon && !this.state?.isCordoned && !this.state?.isDraining && !this.state?.isShuttingDown) {
+                await this.emit('server.ready', { await: true });
                 await this.startEdgeListeners();
             }
 
