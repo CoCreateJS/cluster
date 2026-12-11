@@ -93,7 +93,7 @@ export class CoCreateServer {
     async #closeEdgeListeners() {
         if (!this.isWorker) return Promise.resolve();
         await this.dns?.stop?.();
-        const listeners = [...(this.http?.nativeListeners?.() ?? nativeServers(this.http)), ...nativeServers(this.quic)]
+        const listeners = [...(this.http?.nativeListeners?.() ?? nativeServers(this.http))]
             .map(([, listener]) => listener)
             .filter(listener => listener.listening);
         if (!listeners.length) return Promise.resolve();
@@ -136,7 +136,7 @@ export class CoCreateServer {
         }
         const registry = this.http;
         const BIND_IP = process.env.BIND_IP || this.bindIp || '0.0.0.0';
-        const listeners = [...(registry?.nativeListeners?.() ?? nativeServers(registry)), ...nativeServers(this.quic)]
+        const listeners = [...(registry?.nativeListeners?.() ?? nativeServers(registry))]
             .filter(([, listener]) => !listener.managedByDns);
         await this.dns?.start?.();
         await Promise.all(listeners.map(async ([port, listener]) => {
@@ -156,8 +156,7 @@ export class CoCreateServer {
                     listener.listen(port, listener.options?.address || BIND_IP);
                 });
             } catch (error) {
-                if (!listener.optional) throw error;
-                console.error(`[@cocreate/cluster] Optional QUIC listener on ${port} is unavailable:`, error.message);
+                throw error;
             }
         }));
         return registry;
