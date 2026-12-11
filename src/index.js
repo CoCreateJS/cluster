@@ -22,32 +22,6 @@ import Fetch from '@cocreate/fetch';
 import ApiKey from './apikey.js';
 import OAuth from './oauth.js';
 
-function nativeServers(registry) {
-    return Object.entries(registry || {})
-        .filter(([key, value]) => /^\d+$/.test(key) && value && typeof value.listen === 'function')
-        .map(([key, listener]) => [Number(key), listener]);
-}
-
-function closeListener(listener, onClosing, signal) {
-    return new Promise((resolve, reject) => {
-        let settled = false;
-        const finish = error => {
-            if (settled) return;
-            settled = true;
-            error ? reject(error) : resolve();
-        };
-        let result;
-        try {
-            result = listener.close(finish, { signal });
-        } catch (error) {
-            finish(error);
-            return;
-        }
-        onClosing?.();
-        if (result && typeof result.then === 'function') result.then(() => finish(), finish);
-        else if (listener.close.length === 0) finish();
-    });
-}
 import Repository from './repository/index.js';
 import Workers from './workers.js';
 
@@ -90,73 +64,13 @@ export class CoCreateServer {
     }
 
 
-    async #closeEdgeListeners() {
-        if (!this.isWorker) return Promise.resolve();
-        const listeners = [...(this.http?.nativeListeners?.() ?? nativeServers(this.http))]
-            .map(([, listener]) => listener)
-            .filter(listener => listener.listening);
-        if (!listeners.length) return Promise.resolve();
-        const signal = this.state?.shutdownSignal;
-        const closed = Promise.all(listeners.map(listener => closeListener(listener, () =>
-            this.emit('edgeListenerClosing', { listener }), signal)));
-        return closed;
-    }
-
+    // Temporary compatibility until State publishes lifecycle events directly.
     closeEdgeListeners() {
-        return this.#closeEdgeListeners();
-    }
-
-    #restoreEdgeListeners() {
-        const isCordoned = this.state?.isCordon || this.state?.isCordoned;
-        if (!this.isWorker || this.state?.isDraining || isCordoned || this.state?.isShuttingDown) return;
-        return this.startEdgeListeners().catch(error => {
-            console.error('[@cocreate/cluster] Failed to restore edge listeners:', error.message);
-        });
+        return this.emit?.('state.cordon', { value: true, await: true });
     }
 
     restoreEdgeListeners() {
-        return this.#restoreEdgeListeners();
-    }
-
-    async startEdgeListeners() {
-        if (this.isWorker && this.http?.createServer) {
-            const ports = this.config.get('ports') || {};
-            const basePort = Number(this.config.get('ports.workerBase') ?? ports.workerBase ?? 8000);
-            const slot = this.isPrimary ? 0 : Number(this.workerId) - 1;
-            const port = basePort + slot;
-            if (!Number.isInteger(basePort) || basePort < 1 || !Number.isInteger(slot) || slot < 0 || port > 65535) {
-                throw new RangeError(`Invalid dedicated worker HTTPS port for worker ${this.workerId}.`);
-            }
-            if ([Number(ports.http ?? 80), Number(ports.https ?? 443)].includes(port)) {
-                throw new Error(`Dedicated worker HTTPS port ${port} collides with a shared HTTP/HTTPS port.`);
-            }
-            this.workerHttpsPort = port;
-            this.http.createServer(port, true);
-        }
-        const registry = this.http;
-        const BIND_IP = process.env.BIND_IP || this.bindIp || '0.0.0.0';
-        const listeners = [...(registry?.nativeListeners?.() ?? nativeServers(registry))];
-        await Promise.all(listeners.map(async ([port, listener]) => {
-            if (listener.listening) return;
-            try {
-                await new Promise((resolve, reject) => {
-                    const onError = error => {
-                        listener.off('listening', onListening);
-                        reject(error);
-                    };
-                    const onListening = () => {
-                        listener.off('error', onError);
-                        resolve();
-                    };
-                    listener.once('error', onError);
-                    listener.once('listening', onListening);
-                    listener.listen(port, listener.options?.address || BIND_IP);
-                });
-            } catch (error) {
-                throw error;
-            }
-        }));
-        return registry;
+        return this.emit?.('state.cordon', { value: false, await: true });
     }
 
     async init() {
@@ -258,7 +172,8 @@ export class CoCreateServer {
             this.socket?.attach();
             if (!this.state?.isCordon && !this.state?.isCordoned && !this.state?.isDraining && !this.state?.isShuttingDown) {
                 await this.emit('server.ready', { await: true });
-                await this.startEdgeListeners();
+            } else {
+                await this.emit('state.cordon', { value: true, await: true });
             }
 
 
