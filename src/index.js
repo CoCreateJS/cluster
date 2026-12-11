@@ -23,7 +23,6 @@ import { uuid, getClientInfo, serverQuery } from '@cocreate/utils';
 import getDeployment from './getDeployment.js';
 import Manager from './manager.js';
 import Fetch from '@cocreate/fetch';
-import State, { loadStateConfig } from './state.js';
 import ApiKey from './apikey.js';
 import OAuth from './oauth.js';
 
@@ -259,7 +258,6 @@ export class CoCreateServer {
         this.workers.configureWorkers(this.config.get('workers'));
         this.isPrimary = this.workers.isPrimary;
         this.isWorker = this.workers.isWorker;
-        this.state = await State.init(this);
 
         if (this.isPrimary) {
             if (config.serverId) {
@@ -325,7 +323,7 @@ export class CoCreateServer {
 
         if (this.isWorker) {
             this.workerId = this.workers.workerId;
-            await loadStateConfig();
+            await this.state.loadStateConfig();
 
             if (!this.isPrimary) {
                 console.log(`[@cocreate/cluster] [WORKER ${this.workerId}] running with PID: ${process.pid} (Server ID: ${this.id})`);

@@ -20,7 +20,6 @@ import { EventEmitter } from 'node:events';
 import cluster from 'node:cluster';
 import os from 'node:os';
 import { removeAwareness } from '@cocreate/utils/awareness';
-import State from './state.js';
 
 /**
  * Tracks local Node.js worker processes by logical ID and owns fork, readiness,
@@ -274,8 +273,6 @@ export class Workers extends Map {
  * @environment server
  */
     async setupPrimaryCluster() {
-        if (!this.server.state)
-            this.server.state = await State.init(this.server);
         if (!this.isPrimary || this.isWorker) return false;
 
         console.log(`[@cocreate/cluster] [PRIMARY] Orchestrator creating ${this.#config.workers} workers.`);
