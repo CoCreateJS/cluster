@@ -16,7 +16,7 @@
  *
  ********************************************************************************/
 
-import { uuid, serverQuery } from '@cocreate/utils';
+import { uuid } from '@cocreate/utils';
 import Manager from './manager.js';
 import OAuth from './oauth.js';
 
@@ -90,7 +90,7 @@ export class CoCreateServer {
         if (this.isPrimary) {
             const response = await this.db.execute({
                 execute: 'db.object.read', array: 'servers',
-                filter: { query: serverQuery(this.id), limit: 1 },
+                filter: { query: { uuid: this.id }, limit: 1 },
                 organizationId: this.organizationId, host: this.host
             });
             if (!response || response.success === false ||
