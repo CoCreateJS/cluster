@@ -232,7 +232,6 @@ export class CoCreateServer {
 
         this.isInitialized = true;
 
-        if (this.socket) this.send = this.socket.send.bind(this.socket);
 
         const config = await this.config.prompt({
             'organizationId': '',
@@ -352,7 +351,6 @@ export class CoCreateServer {
                 await this.startEdgeListeners();
             }
 
-            if (this.socket) this.send = this.socket.send.bind(this.socket);
 
             // Publish worker active running state object to DB upon creation/startup
             await this.state.save('running');
