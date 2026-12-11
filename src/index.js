@@ -92,7 +92,6 @@ export class CoCreateServer {
 
     async #closeEdgeListeners() {
         if (!this.isWorker) return Promise.resolve();
-        this.udp?.cordon?.(true);
         await this.dns?.stop?.();
         const tcpListeners = nativeServers(this.tcp);
         const usingTcp = tcpListeners.length > 0;
@@ -115,7 +114,6 @@ export class CoCreateServer {
     #restoreEdgeListeners() {
         const isCordoned = this.state?.isCordon || this.state?.isCordoned;
         if (!this.isWorker || this.state?.isDraining || isCordoned || this.state?.isShuttingDown) return;
-        this.udp?.restore?.();
         return this.startEdgeListeners().catch(error => {
             console.error(`[@cocreate/${this.tcp ? 'tcp' : 'cluster'}] Failed to restore edge listeners:`, error.message);
         });
