@@ -25,10 +25,6 @@ import OAuth from './oauth.js';
 import Repository from './repository/index.js';
 import Workers from './workers.js';
 
-const optionalBoolean = value => value === undefined
-    ? undefined
-    : value === true || value === 'true';
-
 export { Workers as ClusterManager } from './workers.js';
 
 /**
@@ -42,10 +38,6 @@ export class CoCreateServer {
         this.id = process.env.serverId || null;
         this.clusterId = process.env.clusterId || null;
         this.isInitialized = false;
-        if (process.env.SERVER_IS_DNS !== undefined)
-            this.isDNS = optionalBoolean(process.env.SERVER_IS_DNS);
-        if (process.env.SERVER_IS_PROXY !== undefined)
-            this.isProxy = optionalBoolean(process.env.SERVER_IS_PROXY);
         this.fetch = Fetch;
 
         // The local worker collection also owns its process lifecycle.
@@ -85,15 +77,8 @@ export class CoCreateServer {
             'organizationId': '',
             'host': '',
             'serverId': '',
-            'clusterId': '',
-            'isDNS': this.isDNS,
-            'isProxy': this.isProxy
+            'clusterId': ''
         });
-
-        const configuredDNS = config.isDNS ?? this.config.get('isDNS');
-        const configuredProxy = config.isProxy ?? this.config.get('isProxy');
-        if (configuredDNS !== undefined && configuredDNS !== null) this.isDNS = optionalBoolean(configuredDNS);
-        if (configuredProxy !== undefined && configuredProxy !== null) this.isProxy = optionalBoolean(configuredProxy);
 
         this.organizationId = this.organizationId || config.organizationId || null;
         this.host = config.host || null;
