@@ -30,7 +30,7 @@ export async function init(server) {
         }
 
         Object.assign(manager, { organizationId, host, apiKey });
-        Object.defineProperty(manager, 'send', {
+        Object.defineProperty(manager, 'execute', {
             value: (payload, options) => server.send({
                 ...payload,
                 ...scope,
