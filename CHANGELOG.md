@@ -1,3 +1,10 @@
+## [4.1.2](https://github.com/CoCreateJS/cluster/compare/v4.1.1...v4.1.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* initialize listeners even when startup state is cordoned ([438993a](https://github.com/CoCreateJS/cluster/commit/438993ae63df5aff683635f2e45fd3ef4e77cce6))
+
 ## [4.1.1](https://github.com/CoCreateJS/cluster/compare/v4.1.0...v4.1.1) (2026-12-10)
 
 
