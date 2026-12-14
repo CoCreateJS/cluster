@@ -1,4 +1,3 @@
-import { documentSelector } from '@cocreate/utils';
 import { createHash, createPrivateKey, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -32,8 +31,8 @@ export async function authenticatedRepositoryEnvironment(server, settings, remot
         response = await server.db.execute({
             execute: 'db.object.read', array: 'apis', organizationId: server.organizationId, host: server.host,
             filter: {
-                query: { ...(/^(?:[a-f\d]{24}|[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i.test(settings.api)
-                    ? documentSelector(settings.api) : { name: settings.api }), enabled: true },
+                query: { ...(/^(?:[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i.test(settings.api)
+                    ? { uuid: settings.api } : { name: settings.api }), enabled: true },
                 key: { authentication: 1, privateKey: 1, knownHosts: 1, repository_url: 1 }, limit: 1
             }
         });
