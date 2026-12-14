@@ -1,4 +1,3 @@
-import { documentSelector } from '@cocreate/utils';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -66,7 +65,7 @@ export async function publishRepository(server, entry, { signal, runUpload = upl
         uploaded = true;
         const { index } = await readEntry();
         const patch = {
-            ...documentSelector(server.clusterId),
+            uuid: server.clusterId,
             [`repositories.${index}.initialUpload.completed`]: true,
             [`repositories.${index}.initialUpload.completedAt`]: new Date().toISOString()
         };
