@@ -24,33 +24,31 @@ const workflowRoutes = new Map([
     ['/oauth/revoke', 'revoke']
 ]);
 
-function sendJson(res, status, body, headers = {}) {
-    if (res.writableEnded) return;
-    res.writeHead(status, {
+function sendJson(response, status, body, headers = {}) {
+    if (response.writableEnded) return;
+    response.writeHead(status, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
         Pragma: 'no-cache',
         ...headers
     });
-    res.end(JSON.stringify(body));
+    response.end(JSON.stringify(body));
 }
 
-function originFor(req) {
-    const host = req.headers.host;
-    if (!host) throw new Error('The request Host header is required.');
-    return new URL(`https://${host}`).origin;
+function originFor(requestUrl) {
+    return requestUrl.origin;
 }
 
-function cookieToken(req) {
-    const match = String(req.headers.cookie || '').match(/(?:^|;\s*)token=([^;]+)/);
+function cookieToken(request) {
+    const match = String(request.headers.cookie || '').match(/(?:^|;\s*)token=([^;]+)/);
     if (!match) return '';
     try { return decodeURIComponent(match[1]); }
     catch { return ''; }
 }
 
-function resourceFor(req, origin) {
+function resourceFor(requestUrl, origin) {
     const prefix = `${WELL_KNOWN_PROTECTED_RESOURCE}/`;
-    const pathname = (req.url || '/').split('?')[0];
+    const pathname = requestUrl.pathname;
     const resourcePath = pathname.startsWith(prefix)
         ? pathname.slice(prefix.length)
         : '';
@@ -68,17 +66,15 @@ function uniqueParameters(searchParams, label) {
     return result;
 }
 
-async function readBody(req) {
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of req) {
-        size += chunk.length;
-        if (size > MAX_BODY_SIZE) throw Object.assign(new Error('OAuth request body is too large.'), { status: 413 });
-        chunks.push(chunk);
-    }
+function readBody(request) {
+    const rawBody = request.rawBody;
+    if (!Buffer.isBuffer(rawBody))
+        throw Object.assign(new Error('OAuth request body is unavailable.'), { status: 400 });
+    if (rawBody.length > MAX_BODY_SIZE)
+        throw Object.assign(new Error('OAuth request body is too large.'), { status: 413 });
 
-    const text = Buffer.concat(chunks).toString('utf8');
-    const contentType = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    const text = rawBody.toString('utf8');
+    const contentType = String(request.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
     if (!text) return {};
     if (contentType === 'application/json') {
         try {
@@ -95,39 +91,38 @@ async function readBody(req) {
     throw Object.assign(new Error('Unsupported OAuth request content type.'), { status: 415 });
 }
 
-async function requestFor(req) {
-    const url = new URL(req.url || '/', `https://${req.headers.host}`);
-    const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : {};
+function requestFor(request, requestUrl) {
+    const body = ['POST', 'PUT', 'PATCH'].includes(request.method) ? readBody(request) : {};
     return {
-        method: req.method,
-        url: url.toString(),
-        path: url.pathname,
-        query: uniqueParameters(url.searchParams, 'query'),
+        method: request.method,
+        url: requestUrl.toString(),
+        path: requestUrl.pathname,
+        query: uniqueParameters(requestUrl.searchParams, 'query'),
         headers: {
-            origin: req.headers.origin,
-            contentType: req.headers['content-type'],
-            accept: req.headers.accept
+            origin: request.headers.origin,
+            contentType: request.headers['content-type'],
+            accept: request.headers.accept
         },
         body
     };
 }
 
-function sendWorkflowResponse(res, result) {
-    const response = result?.httpResponse;
-    if (!response || !Number.isInteger(response.status) || response.status < 100 || response.status > 599) {
-        return sendJson(res, 500, { error: 'OAuth workflow returned no valid httpResponse.' });
+function sendWorkflowResponse(response, result) {
+    const workflowResponse = result?.httpResponse;
+    if (!workflowResponse || !Number.isInteger(workflowResponse.status) || workflowResponse.status < 100 || workflowResponse.status > 599) {
+        return sendJson(response, 500, { error: 'OAuth workflow returned no valid httpResponse.' });
     }
 
-    const headers = response.headers && typeof response.headers === 'object' ? response.headers : {};
-    if (response.body !== undefined && response.body !== null &&
-        typeof response.body !== 'string' && !Buffer.isBuffer(response.body) &&
+    const headers = workflowResponse.headers && typeof workflowResponse.headers === 'object' ? workflowResponse.headers : {};
+    if (workflowResponse.body !== undefined && workflowResponse.body !== null &&
+        typeof workflowResponse.body !== 'string' && !Buffer.isBuffer(workflowResponse.body) &&
         !headers['Content-Type'] && !headers['content-type']) {
         headers['Content-Type'] = 'application/json; charset=utf-8';
     }
-    res.writeHead(response.status, { 'Cache-Control': 'no-store', ...headers });
-    if (response.body === undefined || response.body === null) return res.end();
-    if (typeof response.body === 'string' || Buffer.isBuffer(response.body)) return res.end(response.body);
-    return res.end(JSON.stringify(response.body));
+    response.writeHead(workflowResponse.status, { 'Cache-Control': 'no-store', ...headers });
+    if (workflowResponse.body === undefined || workflowResponse.body === null) return response.end();
+    if (typeof workflowResponse.body === 'string' || Buffer.isBuffer(workflowResponse.body)) return response.end(workflowResponse.body);
+    return response.end(JSON.stringify(workflowResponse.body));
 }
 
 /**
@@ -145,12 +140,12 @@ export function init(server) {
         throw new TypeError('CoCreate OAuth requires the server workflow service.');
     }
 
-    const metadata = async (req, res) => {
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-            return sendJson(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, HEAD' });
+    const metadata = async (request, response, requestUrl) => {
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+            return sendJson(response, 405, { error: 'method_not_allowed' }, { Allow: 'GET, HEAD' });
         }
         try {
-            const issuer = originFor(req);
+            const issuer = originFor(requestUrl);
             const body = {
                 issuer,
                 authorization_endpoint: new URL('/oauth/authorize', issuer).toString(),
@@ -163,61 +158,63 @@ export function init(server) {
                 token_endpoint_auth_methods_supported: ['none'],
                 revocation_endpoint_auth_methods_supported: ['none']
             };
-            if (req.method === 'HEAD') {
-                res.writeHead(200, {
+            if (request.method === 'HEAD') {
+                response.writeHead(200, {
                     'Content-Type': 'application/json; charset=utf-8',
                     'Cache-Control': 'no-store',
                     Pragma: 'no-cache'
                 });
-                return res.end();
+                return response.end();
             }
-            return sendJson(res, 200, body);
+            return sendJson(response, 200, body);
         } catch (error) {
-            return sendJson(res, 400, { error: 'invalid_request', error_description: error.message });
+            return sendJson(response, 400, { error: 'invalid_request', error_description: error.message });
         }
     };
 
-    const protectedResourceMetadata = async (req, res) => {
-        if (req.method !== 'GET' && req.method !== 'HEAD') {
-            return sendJson(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, HEAD' });
+    const protectedResourceMetadata = async (request, response, requestUrl) => {
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+            return sendJson(response, 405, { error: 'method_not_allowed' }, { Allow: 'GET, HEAD' });
         }
-        const pathname = (req.url || '/').split('?')[0];
+        const pathname = requestUrl.pathname;
         if (pathname !== WELL_KNOWN_PROTECTED_RESOURCE &&
             !pathname.startsWith(`${WELL_KNOWN_PROTECTED_RESOURCE}/`)) {
-            return sendJson(res, 404, { error: 'not_found' });
+            return sendJson(response, 404, { error: 'not_found' });
         }
         try {
-            const issuer = originFor(req);
+            const issuer = originFor(requestUrl);
             const body = {
-                resource: resourceFor(req, issuer),
+                resource: resourceFor(requestUrl, issuer),
                 authorization_servers: [issuer],
                 bearer_methods_supported: ['header']
             };
-            if (req.method === 'HEAD') {
-                res.writeHead(200, {
+            if (request.method === 'HEAD') {
+                response.writeHead(200, {
                     'Content-Type': 'application/json; charset=utf-8',
                     'Cache-Control': 'no-store',
                     Pragma: 'no-cache'
                 });
-                return res.end();
+                return response.end();
             }
-            return sendJson(res, 200, body);
+            return sendJson(response, 200, body);
         } catch (error) {
-            return sendJson(res, 400, { error: 'invalid_request', error_description: error.message });
+            return sendJson(response, 400, { error: 'invalid_request', error_description: error.message });
         }
     };
 
-    const authenticate = async (req, { resource, scope } = {}) => {
-        const bearer = req.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    const authenticate = async (request, { resource, scope, requestUrl } = {}) => {
+        const bearer = request.headers.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
         if (!bearer) return null;
 
-        const host = new URL(`https://${req.headers.host || ''}`).hostname;
-        const organization = await server.db.getOrganization({ host });
-        if (!organization?.uuid || organization.error) return null;
+        const host = requestUrl.hostname;
+        let organizationId;
+        try { organizationId = await server.db.getOrganizationId({ host }); }
+        catch { return null; }
+        if (!organizationId) return null;
         const result = await server.db.execute({
             execute: 'db.object.read',
             array: TOKEN_ARRAY,
-            organizationId: organization.uuid,
+            organizationId,
             host,
             filter: { query: { type: 'token', token_hash: hash(bearer) }, limit: 1 }
         });
@@ -233,7 +230,7 @@ export function init(server) {
             requestedScopes.some(value => !token.scope?.includes(value))) return null;
 
         return {
-            organizationId: organization.uuid,
+            organizationId,
             host,
             userId: token.userId,
             oauth: true,
@@ -241,22 +238,24 @@ export function init(server) {
         };
     };
 
-    const workflowHandler = name => async (req, res) => {
+    const workflowHandler = name => async (request, response, requestUrl) => {
         try {
-            const host = new URL(`https://${req.headers.host}`).hostname;
-            const organization = await server.db.getOrganization({ host });
-            if (!organization?.uuid || organization.error) {
-                return sendJson(res, 404, { error: 'Organization not found for this host.' });
+            const host = requestUrl.hostname;
+            let organizationId;
+            try { organizationId = await server.db.getOrganizationId({ host }); }
+            catch {
+                return sendJson(response, 404, { error: 'Organization not found for this host.' });
             }
+            if (!organizationId) return sendJson(response, 404, { error: 'Organization not found for this host.' });
 
-            const request = await requestFor(req);
+            const oauthRequest = requestFor(request, requestUrl);
             let userId;
             if (name === 'decision' && request.body.approved === true) {
-                const sessionToken = cookieToken(req);
+                const sessionToken = cookieToken(request);
                 if (sessionToken && server.authenticate?.execute) {
                     const authPayload = {
-                        organizationId: organization.uuid, host,
-                        userId: request.body.userId, clientId: request.body.clientId
+                        organizationId, host,
+                        userId: oauthRequest.body.userId, clientId: oauthRequest.body.clientId
                     };
                     try {
                         await server.authenticate.execute(authPayload, sessionToken);
@@ -266,25 +265,25 @@ export function init(server) {
             }
             const payload = {
                 execute: `workflow.oauth.${name}`,
-                oauth: { request },
-                organizationId: organization.uuid,
+                oauth: { request: oauthRequest },
+                organizationId,
                 host,
                 ...(userId && { userId })
             };
             const result = await server.workflow.execute(payload);
             if (result?.error?.length || result?.success === false) {
-                return sendJson(res, 400, { error: 'invalid_request', error_description: result.error });
+                return sendJson(response, 400, { error: 'invalid_request', error_description: result.error });
             }
-            return sendWorkflowResponse(res, result);
+            return sendWorkflowResponse(response, result);
         } catch (error) {
-            return sendJson(res, error.status || 500, {
+            return sendJson(response, error.status || 500, {
                 error: error.status === 400 ? 'invalid_request' : 'server_error',
                 error_description: error.message
             });
         }
     };
 
-    const unknownEndpoint = async (_req, res) => sendJson(res, 404, { error: 'not_found' });
+    const unknownEndpoint = async (_req, response) => sendJson(response, 404, { error: 'not_found' });
 
     const oauth = {
         authenticate,
@@ -294,16 +293,16 @@ export function init(server) {
                 path.startsWith(`${WELL_KNOWN_PROTECTED_RESOURCE}/`) ||
                 path.startsWith('/oauth/');
         },
-        handleRequest(req, res) {
-            const pathname = (req.url || '/').split('?')[0];
-            if (pathname === WELL_KNOWN_AUTHORIZATION_SERVER) return metadata(req, res);
+        handleRequest(request, response, requestUrl) {
+            const pathname = requestUrl.pathname;
+            if (pathname === WELL_KNOWN_AUTHORIZATION_SERVER) return metadata(request, response, requestUrl);
             if (pathname === WELL_KNOWN_PROTECTED_RESOURCE ||
                 pathname.startsWith(`${WELL_KNOWN_PROTECTED_RESOURCE}/`)) {
-                return protectedResourceMetadata(req, res);
+                return protectedResourceMetadata(request, response, requestUrl);
             }
             const workflow = workflowRoutes.get(pathname);
-            if (workflow) return workflowHandler(workflow)(req, res);
-            return unknownEndpoint(req, res);
+            if (workflow) return workflowHandler(workflow)(request, response, requestUrl);
+            return unknownEndpoint(request, response);
         },
         close() {
             if (server.oauth === oauth) delete server.oauth;

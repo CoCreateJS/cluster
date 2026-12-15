@@ -35,9 +35,9 @@ async function setup(t, { failProvisioning = false } = {}) {
         config: { get: key => key === 'ports' ? { http: 80, https: 443 } : undefined },
         tls: { createHttpsOptions: () => ({}) },
         db: {
-            async getOrganization({ host }) {
+            async getOrganizationId({ host }) {
                 assert.equal(host, 'platform.test');
-                return { uuid: 'platform' };
+                return 'platform';
             },
             async execute(request) {
                 if (request.array === 'servers' && request.object?.uuid) {

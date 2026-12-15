@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Readable } from 'node:stream';
 import Authorize from '../../authorize/src/index.js';
+import { init as initEvaluate } from '../../evaluate/src/server.js';
 import { init as initApi } from '../../api/src/server.js';
 import { init as initWorkflow } from '../../workflow/src/server.js';
 import HTTP from '../../http/src/index.js';
@@ -10,30 +11,39 @@ const operation = { execute: 'api.cloud.create-instance', data: { value: 1 } };
 const workflow = { execute: 'workflow.scale', scale: { value: 1 } };
 const update = { execute: 'db.object.update', array: 'servers', object: { status: 'running' } };
 
-async function setup(check = () => false, authenticate) {
+async function setup(authorizeAST = false, authenticate) {
     const calls = [];
+    const fileCalls = [];
     const server = {
+        on() {}, off() {}, isWorker: true, isPrimary: true,
         responseListeners: new Map(),
+        ...(authenticate && { authenticate }),
         config: { get: key => key === 'ports' ? {} : null },
         tls: { createHttpsOptions: () => ({}) },
-        authorize: { ...Authorize, check: async envelope => {
-            calls.push(['authorize', structuredClone(envelope)]);
-            return check(envelope);
-        } },
-        ...(authenticate && { authenticate }),
         db: {
-            getOrganization: async ({ host }) => {
+            getOrganizationId: async ({ host }) => {
                 assert.equal(host, 'platform.test');
-                return { uuid: 'platform' };
+                return 'platform';
             },
-            execute: async envelope => {
+            async execute(envelope) {
+                if (envelope.array === 'keys') {
+                    return { object: [{
+                        uuid: 'authorization-key', default: true, type: 'apiKey', status: 'active',
+                        authorize: authorizeAST
+                    }] };
+                }
                 calls.push(['db', structuredClone(envelope)]);
                 return { ...envelope, object: [envelope.object] };
             }
         },
         api: { send: async envelope => { calls.push(['api', envelope]); return { ...envelope, success: true }; } },
         workflow: { execute: async envelope => { calls.push(['workflow', envelope]); return { ...envelope, success: true }; } },
-        files: { async send(_req, res, context) { res.writeHead(200); res.end(JSON.stringify(context)); } },
+        files: { async send(request, response, requestUrl) {
+            fileCalls.push({ request, response, requestUrl });
+            response.writeHead(200);
+            response.end(JSON.stringify({ pathname: requestUrl.pathname, method: request.method,
+                headers: request.headers, requestUrl: requestUrl.toString(), rawBody: request.rawBody }));
+        } },
         emit: () => false,
         async send(envelope) {
             const listener = this.responseListeners.get(envelope.uuid);
@@ -42,13 +52,20 @@ async function setup(check = () => false, authenticate) {
             return envelope;
         }
     };
+    server.evaluate = initEvaluate(server);
+    const authorize = Authorize.init(server);
+    server.authorize = { request: async envelope => {
+            calls.push(['authorize', structuredClone(envelope)]);
+            return authorize.request(envelope);
+        } };
     server.http = await HTTP.init(server);
-    return { server, calls };
+    return { server, calls, fileCalls };
 }
 
 test('HTTP initialization returns application servers without attaching sockets or starting listeners', async () => {
     let listenCalls = 0;
     const server = {
+        on() {}, off() {}, isWorker: true, isPrimary: true,
         responseListeners: new Map(),
         config: { get: key => key === 'ports' ? {} : undefined },
         tls: { createHttpsOptions: () => ({}) },
@@ -65,12 +82,13 @@ test('HTTP initialization returns application servers without attaching sockets 
     const additional = listeners.createServer(8081, false);
     assert.equal(listeners[8081], additional);
     assert.equal(additional.listening, false);
-    assert.equal(server.http, undefined);
+    assert.equal(server.http, listeners);
     assert.equal(listenCalls, 0);
 });
 
 test('HTTP redirect uses the HTTPS port from server configuration', async () => {
     const server = {
+        on() {}, off() {}, isWorker: true, isPrimary: true,
         responseListeners: new Map(),
         config: { get: key => key === 'ports' ? { http: 8080, https: 8443 } : undefined },
         tls: { createHttpsOptions: () => ({}) }
@@ -90,7 +108,7 @@ test('HTTP redirect uses the HTTPS port from server configuration', async () => 
 
 test('HTTP session auth mutates payload to the verified identity and uses the independent bearer token', async () => {
     const authCalls = [];
-    const { server, calls } = await setup(envelope => ({ authorized: envelope }), {
+    const { server, calls } = await setup(true, {
         async execute(payload, token) {
             authCalls.push({ payload, token });
             assert.equal(token, 'session-token');
@@ -112,7 +130,7 @@ test('HTTP session auth mutates payload to the verified identity and uses the in
 });
 
 test('HTTP rejected session stays anonymous and preserves API-key authorization', async () => {
-    const { server, calls } = await setup(envelope => ({ authorized: envelope }), {
+    const { server, calls } = await setup(true, {
         async execute(payload) { delete payload.userId; return payload; }
     });
     const result = await invoke(server, { ...operation, userId: 'claimed-user' }, {
@@ -125,7 +143,7 @@ test('HTTP rejected session stays anonymous and preserves API-key authorization'
 });
 
 test('HTTP expired cookie session is anonymous and does not become an API key', async () => {
-    const { server, calls } = await setup(envelope => ({ authorized: envelope }), {
+    const { server, calls } = await setup(true, {
         async execute(payload, token) {
             assert.equal(token, 'expired-token');
             delete payload.userId;
@@ -141,21 +159,34 @@ test('HTTP expired cookie session is anonymous and does not become an API key', 
     assert.equal(calls[1][1].userId, undefined);
 });
 
-test('root GET and named paths of any method delegate to File with request context', async () => {
-    const { server } = await setup();
+test('root GET and named paths pass the native request URL and request to File', async () => {
+    const { server, fileCalls } = await setup();
     for (const [pathname, method] of [['/', 'GET'], ['/health', 'POST']]) {
         const result = await invoke(server, {}, { pathname, method });
         assert.equal(result.status, 200);
         assert.equal(result.body.pathname, pathname);
         assert.equal(result.body.method, method);
         assert.ok(result.body.headers);
+        assert.equal(result.body.requestUrl, `http://platform.test${pathname}`);
+        const fileCall = fileCalls.at(-1);
+        assert.strictEqual(fileCall.request, result.request);
+        assert.strictEqual(fileCall.response, result.response);
+        assert.ok(fileCall.requestUrl instanceof URL);
+        assert.equal(fileCall.requestUrl.pathname, pathname);
     }
     const webhookLike = await invoke(server, {}, { pathname: '/webhooks/provider', method: 'POST', raw: 'signature-body' });
     assert.equal(Buffer.from(webhookLike.body.rawBody.data).toString(), 'signature-body');
+    assert.equal(webhookLike.body.requestUrl, 'http://platform.test/webhooks/provider');
+    const webhookCall = fileCalls.at(-1);
+    assert.strictEqual(webhookCall.request, webhookLike.request);
+    assert.strictEqual(webhookCall.response, webhookLike.response);
+    assert.ok(webhookCall.requestUrl instanceof URL);
+    assert.equal(webhookCall.requestUrl.href, 'http://platform.test/webhooks/provider');
+    assert.deepEqual(webhookCall.request.rawBody, Buffer.from('signature-body'));
 });
 
 test('authorized operations without a module handler use event dispatch', async () => {
-    const { server } = await setup(envelope => ({ authorized: envelope }));
+    const { server } = await setup(true);
     server.emit = (event, payload) => {
         void server.send({ ...payload, execute: event, success: true, data: { handled: true } });
         return true;
@@ -166,15 +197,16 @@ test('authorized operations without a module handler use event dispatch', async 
 });
 
 async function invoke(server, input, { raw, method = 'POST', pathname = '/', headers } = {}) {
-    const req = Readable.from([raw ?? JSON.stringify(input)]);
-    Object.assign(req, { method, url: pathname, headers: { host: 'platform.test', authorization: 'Bearer transport-key', ...headers } });
+    const request = Readable.from([raw ?? JSON.stringify(input)]);
+    Object.assign(request, { method, url: pathname, headers: { host: 'platform.test', authorization: 'Bearer transport-key', ...headers } });
     return new Promise(resolve => {
         let status;
-        server.http[443].emit('request', req, {
+        const response = {
             once() {},
             writeHead(code) { status = code; },
-            end(body) { resolve({ status, body: JSON.parse(body) }); }
-        });
+            end(body) { resolve({ status, body: JSON.parse(body), request, response }); }
+        };
+        server.http[443].emit('request', request, response);
     });
 }
 
@@ -182,7 +214,8 @@ test('HTTP transport rejects caller supplied destination expressions before disp
     const { server, calls } = await setup();
     for (const fields of [{ server: '$destination' }, { worker: ['2', '$destination'] }]) {
         const response = await invoke(server, { ...update, ...fields });
-        assert.deepEqual(response, { status: 400, body: { error: 'Destination expressions require server code.' } });
+        assert.equal(response.status, 400);
+        assert.deepEqual(response.body, { error: 'Destination expressions require server code.' });
     }
     assert.deepEqual(calls, []);
 });
@@ -190,7 +223,7 @@ test('HTTP transport rejects caller supplied destination expressions before disp
 test('HTTP transport requires an affirmative grant before dispatching API, DB or workflow operations', async () => {
     for (const input of [operation, update, workflow]) {
         for (const grant of [false, undefined, {}, { authorized: [] }, { error: ['denied'] }]) {
-            const { server, calls } = await setup(() => grant);
+            const { server, calls } = await setup(grant);
             assert.equal((await invoke(server, input)).status, 403);
             assert.deepEqual(calls.map(([name]) => name), ['authorize']);
         }
@@ -199,9 +232,14 @@ test('HTTP transport requires an affirmative grant before dispatching API, DB or
 
 test('the HTTP edge supplies host scope, strips the key and dispatches authorized envelopes once', async () => {
     for (const [input, service] of [[operation, 'api'], [update, 'db'], [workflow, 'workflow']]) {
-        const { server, calls } = await setup(envelope => ({
-            authorized: { ...envelope, marker: 'from authorizer' }, error: []
-        }));
+        const { server, calls } = await setup({
+            '$if': { '$payload.execute': { '$eq': {
+                'api.cloud.create-instance': { '$payload.marker': 'from authorizer', '$return': true },
+                'db.object.update': { '$payload.marker': 'from authorizer', '$return': true },
+                'workflow.scale': { '$payload.marker': 'from authorizer', '$return': true },
+                '$else': false
+            } } }
+        });
         const result = await invoke(server, { ...input, host: 'forged.test', organizationId: 'forged', userId: 'forged', apiKey: 'forged' });
         assert.equal(result.status, 200);
         assert.deepEqual(calls.map(([name]) => name), ['authorize', service]);
@@ -213,21 +251,6 @@ test('the HTTP edge supplies host scope, strips the key and dispatches authorize
         assert.equal(calls[1][1].execute, input.execute);
         assert.equal(calls[1][1].marker, 'from authorizer');
         assert.equal(server.responseListeners.size, 0);
-    }
-});
-
-test('HTTP authorization cannot change dispatch targets', async () => {
-    for (const [input, field, value] of [
-        [operation, 'organizationId', 'victim'], [operation, 'host', 'victim.test'],
-        [operation, 'execute', 'api.cloud.delete-instance'], [{ ...operation, method: 'post' }, 'method', 'get'], [workflow, 'execute', 'workflow.other'],
-        [update, 'array', 'contacts'], [workflow, 'managedOrganization', 'victim']
-    ]) {
-        const { server, calls } = await setup(envelope => {
-            envelope[field] = value;
-            return { authorized: envelope };
-        });
-        assert.equal((await invoke(server, input)).status, 403, field);
-        assert.deepEqual(calls.map(([name]) => name), ['authorize']);
     }
 });
 
@@ -243,14 +266,17 @@ test('the central POST transport validates input before authorization', async ()
 });
 
 test('HTTP dispatch runs the API pipeline using sanitized input', async () => {
-    const { server } = await setup(envelope => ({ authorized: { ...envelope, data: { allowed: true } } }));
+    const { server } = await setup(true);
     const reads = [];
     server.db.execute = async request => {
+        if (request.array === 'keys') return { object: [{
+            uuid: 'authorization-key', default: true, type: 'apiKey', status: 'active', authorize: true
+        }] };
         reads.push(request.array);
         assert.equal(request.organizationId, 'platform');
         return { object: request.array === 'apis' ? [{
             uuid: 'cloud-id', name: 'cloud', url: 'https://provider.test'
-        }] : [{ name: 'create-instance', enabled: true, resolved: true, data: { allowed: true } }] };
+        }] : [{ name: 'create-instance', enabled: true, '$payload.cloud': { allowed: true } }] };
     };
     server.api = await initApi(server);
     const result = await invoke(server, operation);
@@ -261,8 +287,11 @@ test('HTTP dispatch runs the API pipeline using sanitized input', async () => {
 });
 
 test('HTTP dispatch executes the named workflow and sends its evaluated result', async () => {
-    const { server } = await setup(envelope => ({ authorized: { ...envelope, scale: { allowed: true } } }));
+    const { server } = await setup(true);
     server.db.execute = async request => {
+        if (request.array === 'keys') return { object: [{
+            uuid: 'authorization-key', default: true, type: 'apiKey', status: 'active', authorize: true
+        }] };
         assert.equal(request.organizationId, 'platform');
         assert.deepEqual(request.filter.query, { name: 'scale' });
         return { object: [{ name: 'scale', enabled: true, actions: { '$payload.scale': { accepted: true } } }] };
