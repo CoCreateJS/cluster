@@ -106,7 +106,7 @@ test('HTTP redirect uses the HTTPS port from server configuration', async () => 
     assert.equal(headers.Location, 'https://tenant.example:8443/path');
 });
 
-test('HTTP session auth mutates payload to the verified identity and uses the independent bearer token', async () => {
+test('HTTP session auth leaves API-key resolution to Authorize and preserves payload precedence', async () => {
     const authCalls = [];
     const { server, calls } = await setup(true, {
         async execute(payload, token) {
@@ -116,33 +116,35 @@ test('HTTP session auth mutates payload to the verified identity and uses the in
             return payload;
         }
     });
-    const result = await invoke(server, { ...operation, userId: 'claimed-user', clientId: 'client', token: 'body-token' }, {
-        headers: { authorization: 'Bearer session-token' }
+    const result = await invoke(server, { ...operation, userId: 'claimed-user', clientId: 'client', token: 'body-token', apiKey: 'payload-key' }, {
+        headers: { authorization: 'Bearer session-token', 'x-api-key': 'header-key' }
     });
     assert.equal(result.status, 200);
     assert.equal(authCalls.length, 1);
     assert.equal(authCalls[0].payload.organizationId, 'platform');
     assert.equal(authCalls[0].payload.host, 'platform.test');
     assert.equal(authCalls[0].payload.token, undefined);
+    assert.equal(authCalls[0].payload.apiKey, undefined);
     assert.equal(calls[0][1].userId, 'verified-user');
     assert.equal(calls[1][1].userId, 'verified-user');
-    assert.equal(calls[0][1].apiKey, undefined);
+    assert.equal(calls[0][1].apiKey, 'payload-key');
+    assert.equal(calls[1][1].apiKey, undefined);
 });
 
-test('HTTP rejected session stays anonymous and preserves API-key authorization', async () => {
+test('HTTP rejected session stays anonymous and X-API-Key takes precedence over its cookie', async () => {
     const { server, calls } = await setup(true, {
         async execute(payload) { delete payload.userId; return payload; }
     });
     const result = await invoke(server, { ...operation, userId: 'claimed-user' }, {
-        headers: { authorization: 'Bearer api-key' }
+        headers: { authorization: 'Bearer invalid-session', 'x-api-key': 'header-key', cookie: 'apiKey=cookie-key' }
     });
     assert.equal(result.status, 200);
     assert.equal(calls[0][1].userId, undefined);
-    assert.equal(calls[0][1].apiKey, 'api-key');
+    assert.equal(calls[0][1].apiKey, 'header-key');
     assert.equal(calls[1][1].userId, undefined);
 });
 
-test('HTTP expired cookie session is anonymous and does not become an API key', async () => {
+test('HTTP cookie API key remains separate from an expired cookie session', async () => {
     const { server, calls } = await setup(true, {
         async execute(payload, token) {
             assert.equal(token, 'expired-token');
@@ -151,11 +153,11 @@ test('HTTP expired cookie session is anonymous and does not become an API key', 
         }
     });
     const result = await invoke(server, { ...operation, userId: 'claimed-user' }, {
-        headers: { authorization: '', cookie: 'token=expired-token' }
+        headers: { authorization: '', cookie: 'token=expired-token; apiKey=cookie-key' }
     });
     assert.equal(result.status, 200);
     assert.equal(calls[0][1].userId, undefined);
-    assert.equal(calls[0][1].apiKey, undefined);
+    assert.equal(calls[0][1].apiKey, 'cookie-key');
     assert.equal(calls[1][1].userId, undefined);
 });
 
