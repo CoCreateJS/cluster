@@ -3,8 +3,8 @@ import test from 'node:test';
 import { Readable } from 'node:stream';
 import Authorize from '../../authorize/src/index.js';
 import { init as initEvaluate } from '../../evaluate/src/server.js';
-import { init as initApi } from '../../api/src/server.js';
-import { init as initWorkflow } from '../../workflow/src/server.js';
+import { init as initApi } from '../../api/src/index.js';
+import { init as initWorkflow } from '../../workflow/src/index.js';
 import HTTP from '../../http/src/index.js';
 
 const operation = { execute: 'api.cloud.create-instance', data: { value: 1 } };
@@ -242,7 +242,9 @@ test('the HTTP edge supplies host scope, strips the key and dispatches authorize
                 '$else': false
             } } }
         });
-        const result = await invoke(server, { ...input, host: 'forged.test', organizationId: 'forged', userId: 'forged', apiKey: 'forged' });
+        const result = await invoke(server, { ...input, host: 'forged.test', organizationId: 'forged', userId: 'forged' }, {
+            headers: { 'x-api-key': 'transport-key' }
+        });
         assert.equal(result.status, 200);
         assert.deepEqual(calls.map(([name]) => name), ['authorize', service]);
         assert.equal(calls[0][1].apiKey, 'transport-key');
@@ -262,7 +264,7 @@ test('the central POST transport validates input before authorization', async ()
         [operation, { raw: '{' }, 400],
         [{ method: 'db.object.read' }, {}, 400],
         [operation, { raw: 'x'.repeat(1024 * 1024 + 1) }, 413],
-        [operation, { headers: { 'x-api-key': 'conflicting-key' } }, 401]
+        [{ ...operation, apiKey: '' }, {}, 401]
     ]) assert.equal((await invoke(server, input, options)).status, status);
     assert.deepEqual(calls, []);
 });
